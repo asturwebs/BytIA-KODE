@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Security — log
+
+- El token del bot de Telegram ya no se escribe en `~/.bytia-kode/logs/bytia-kode.log` (hallazgo del 2026-11-26). La API de Telegram lleva el token en la URL y `httpx` registraba cada petición con la URL completa: con el log en INFO entraba el token entero en cada sondeo. Ahora `httpx` y `httpcore` pasan a WARNING y el manejador del log lleva un filtro que tapa el token del bot en cualquier línea y en cualquier traza, tanto dentro de una URL como suelto. Si el log raíz ya estaba montado al cargar el paquete, el filtro se añade a sus manejadores.
+
 ### Cambiado — docs
 
 - Docstring del cliente OpenAI-compatible sin referencias a MiniMax (slot eliminado el 2026-09-15, `66d7b28`); ejemplos alineados con los providers en uso.
