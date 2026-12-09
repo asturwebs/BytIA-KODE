@@ -5,6 +5,7 @@ import asyncio
 import difflib
 import ipaddress
 import logging
+import os
 import re
 import shlex
 import shutil
@@ -265,6 +266,143 @@ def _awk_positional_program(argv: list[str]) -> str | None:
 # Where resolved binaries must live (T1-8: a malicious repo committing ./git
 # must not survive resolution even though its basename passes the allowlist).
 _SYSTEM_BIN_DIRS = (Path("/usr/bin"), Path("/usr/local/bin"))
+
+
+def _is_root_controlled(path: Path, stat=None) -> bool:
+    """True when root owns `path` and every directory above it, and none of
+    them is writable by group or others — so no unprivileged process can
+    plant, swap or re-point what lives there. `path` must already be
+    resolved (no symlink components left). `stat` is injectable for tests.
+
+    Only uid and mode bits are read. POSIX ACLs that grant write show up in
+    the group bits (the ACL mask), so they are refused too; capabilities
+    such as CAP_DAC_OVERRIDE and NFSv4 ACLs are not visible here."""
+    stat = stat or os.stat
+    try:
+        for part in (path, *path.parents):
+            st = stat(part)
+            if st.st_uid != 0 or st.st_mode & 0o022:
+                return False
+    except OSError:
+        return False
+    return True
+
+
+def _system_search_path() -> str:
+    """The PATH entries that are system bin dirs controlled by root, in the
+    user's PATH order (so /usr/local/bin vs /usr/bin precedence is kept).
+    Entries that cannot be resolved (e.g. a symlink loop) are skipped."""
+    system_dirs = {d.resolve() for d in _SYSTEM_BIN_DIRS}
+    entries: list[str] = []
+    for entry in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        if not entry:
+            continue
+        try:
+            resolved = Path(entry).resolve()
+        except (OSError, RuntimeError):
+            continue
+        if (
+            resolved in system_dirs
+            and str(resolved) not in entries
+            and _is_root_controlled(resolved)
+        ):
+            entries.append(str(resolved))
+    return os.pathsep.join(entries)
+
+
+def _resolve_system_binary(name: str) -> Path:
+    """Resolve argv[0] to the system binary to execute, or refuse (T1-8).
+
+    Threat model: a malicious repo the agent works in, with the agent running
+    as an unprivileged user. As root this layer cannot hold (root can rewrite
+    /usr/bin itself). Rules, all required:
+
+    1. Lookup. A bare name is searched only in the PATH entries that are
+       system bin dirs (/usr/bin, /usr/local/bin) controlled by root, so a
+       shim or a repo directory earlier in PATH can neither hijack nor block
+       it; with no such entry nothing is searched. A name with a slash
+       ('./ls', '/usr/bin/ls') is taken as given and, once directory
+       symlinks are resolved, must sit directly in a system bin dir: a
+       committed symlink named after an allowed binary
+       ('./ls -> /usr/bin/python3') used to pass because only the final
+       target was checked.
+    2. Ownership. Root must control the directory holding that entry and the
+       final target, each with every directory above it (owner root, no
+       group/other write). Otherwise the agent could plant the binary itself,
+       e.g. `cp /usr/bin/python3 /usr/local/bin/ls` where the user owns
+       /usr/local/bin. A system bin dir that group or others can write is
+       therefore never used: on such a system bash runs nothing from it, by
+       design. This rule also admits distros that point /usr/bin entries
+       elsewhere (Ubuntu 26.04: /usr/bin/ls ->
+       /usr/lib/cargo/bin/coreutils/ls).
+    3. The final target is not inside the workspace.
+
+    The caller executes the resolved target, so what was checked is what
+    runs (no second symlink walk at exec time). Consequence: a multicall
+    binary reached through a symlink (busybox style) would see its own name;
+    per-utility hardlinks (Ubuntu 26.04) work. Not covered: a symlink chain
+    that root itself routed through a user-writable directory — the user
+    could re-point that hop, before the check, to another root-controlled
+    binary.
+
+    Raises PermissionError with the user-facing policy message.
+    """
+    search = _system_search_path()
+    # path="" already means "search nothing" in CPython; the guard keeps it
+    # explicit so a missing system dir can never fall back to the full PATH.
+    found = shutil.which(name, path=search) if (search or os.sep in name) else None
+    if found is None:
+        if os.sep in name:
+            raise PermissionError(
+                f"Security policy violation: '{name}' is not an executable "
+                f"file. Paths are not resolved against the workdir and only "
+                f"binaries in /usr/bin or /usr/local/bin run: call system "
+                f"binaries by name."
+            )
+        hidden = shutil.which(
+            name, path=os.pathsep.join(str(d) for d in _SYSTEM_BIN_DIRS)
+        )
+        if hidden is not None:
+            raise PermissionError(
+                f"Security policy violation: binary '{name}' is at '{hidden}', "
+                f"but that directory is not on PATH or root does not control "
+                f"it end to end (owner root, no group/other write). Only "
+                f"system binaries are executed."
+            )
+        raise PermissionError(
+            f"Security policy violation: binary '{name}' not found in "
+            f"/usr/bin or /usr/local/bin. Only system binaries are executed."
+        )
+    system_dirs = tuple(d.resolve() for d in _SYSTEM_BIN_DIRS)
+    try:
+        entry_dir = Path(found).parent.resolve()
+        target = Path(found).resolve()
+    except (OSError, RuntimeError) as exc:
+        raise PermissionError(
+            f"Security policy violation: '{name}' could not be resolved "
+            f"({exc.__class__.__name__}). Only system binaries are executed."
+        ) from exc
+    if entry_dir not in system_dirs:
+        raise PermissionError(
+            f"Security policy violation: '{name}' is in '{entry_dir}', "
+            f"outside /usr/bin and /usr/local/bin. Call system binaries by "
+            f"name. Only system binaries are executed."
+        )
+    workspace = _WORKSPACE_ROOT or Path.cwd().resolve()
+    if target.is_relative_to(workspace):
+        raise PermissionError(
+            f"Security policy violation: '{name}' resolves to '{target}', "
+            f"inside the workspace. Only system binaries are executed."
+        )
+    if not (_is_root_controlled(entry_dir) and _is_root_controlled(target)):
+        raise PermissionError(
+            f"Security policy violation: '{name}' resolves to '{target}', and "
+            f"root does not control it end to end (owner root and no "
+            f"group/other write on the file, on '{entry_dir}' and on every "
+            f"directory above them). Only system binaries are executed."
+        )
+    return target
+
 
 _DANGEROUS_PATTERNS = [
     (r"<<", "heredoc"),
@@ -880,29 +1018,13 @@ class BashTool(Tool):
             if write_family_check is not None:
                 return write_family_check
 
-            # T1-8: resolve the binary via PATH and require it to live in a
-            # system directory. Validating only the basename let a malicious
-            # repo commit './git' and have it executed; relative and
-            # non-system absolute paths are now rejected outright.
-            resolved_bin = shutil.which(argv[0])
-            if resolved_bin is None:
-                return ToolResult(
-                    output=(
-                        f"Security policy violation: binary '{argv[0]}' not found on PATH; "
-                        f"relative or missing binaries are not executed."
-                    ),
-                    error=True,
-                )
-            resolved_bin = Path(resolved_bin).resolve()
-            if not any(resolved_bin == d or d in resolved_bin.parents for d in _SYSTEM_BIN_DIRS):
-                return ToolResult(
-                    output=(
-                        f"Security policy violation: '{argv[0]}' resolves to "
-                        f"'{resolved_bin}', outside /usr/bin and /usr/local/bin. "
-                        f"Only system binaries are executed."
-                    ),
-                    error=True,
-                )
+            # T1-8: resolve the binary via PATH and require a system binary.
+            # Validating only the basename let a malicious repo commit './git'
+            # and have it executed; see _resolve_system_binary for the rules.
+            try:
+                resolved_bin = _resolve_system_binary(argv[0])
+            except PermissionError as exc:
+                return ToolResult(output=str(exc), error=True)
 
             process = await asyncio.create_subprocess_exec(
                 str(resolved_bin), *argv[1:],

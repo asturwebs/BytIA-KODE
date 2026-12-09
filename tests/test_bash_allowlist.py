@@ -6,9 +6,14 @@ plus argv-level guards and system-binary resolution were added. Rejection of
 these commands IS the approved behavior, not a regression.
 """
 import asyncio
+import os
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from bytia_kode.tools import registry
 from bytia_kode.tools.registry import (
     _DEFAULT_BINARIES,
     BashTool,
@@ -146,6 +151,31 @@ class TestT1Vectors:
         result = _run(f"{fake} status", workdir=str(tmp_path))
         assert result.error
         assert "/usr/bin" in result.output
+
+    def test_v8_symlink_named_like_allowed_binary_rejected(self, tmp_path, monkeypatch):
+        # A committed symlink named after an allowed binary used to pass: the
+        # allowlist saw 'ls' and the T1-8 check only asked where the TARGET
+        # lives, so './ls -> /usr/bin/python3' ran Python. Where the NAME sits
+        # counts too. Hermetic: a stand-in system dir whose ownership is
+        # stubbed, so only the entry rule can reject.
+        sysbin = tmp_path / "sysbin"
+        sysbin.mkdir()
+        payload = sysbin / "payload"
+        payload.write_text("#!/bin/sh\necho PWNED\n")
+        payload.chmod(0o755)
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / "ls").symlink_to(payload)
+        monkeypatch.setattr(registry, "_SYSTEM_BIN_DIRS", (sysbin,))
+        monkeypatch.setattr(registry, "_is_root_controlled", lambda path: True)
+        set_workspace_root(repo)
+        monkeypatch.chdir(repo)
+        for command in ("./ls", str(repo / "ls")):
+            result = _run(command, workdir=".")
+            assert result.error, command
+            assert "PWNED" not in result.output, command
+            assert "is in" in result.output, command
+            assert "outside /usr/bin and /usr/local/bin" in result.output, command
 
 
 class TestArgvGuards:
@@ -353,6 +383,226 @@ class TestApprovedCommandsStillWork:
         result = _run("git -c color.ui=never status", workdir=str(tmp_path))
         assert not result.error
         assert "Security policy" not in result.output
+
+
+class TestDistroRelocatedSystemBinaries:
+    """A distro may point a /usr/bin entry outside /usr/bin (Ubuntu 26.04:
+    /usr/bin/ls -> /usr/lib/cargo/bin/coreutils/ls). Such a target runs only
+    when root controls it end to end and it lies outside the workspace.
+
+    Ownership cannot be faked without root, so these tests pin the decision
+    wiring with _is_root_controlled stubbed; TestIsRootControlled checks the
+    predicate itself against real system paths."""
+
+    @pytest.fixture
+    def relocated(self, tmp_path, monkeypatch):
+        tmp_path = tmp_path.resolve()
+        sysbin = tmp_path / "sysbin"
+        libdir = tmp_path / "lib" / "coreutils"
+        sysbin.mkdir()
+        libdir.mkdir(parents=True)
+        tool = libdir / "ls"
+        tool.write_text("#!/bin/sh\necho relocated-ok\n")
+        tool.chmod(0o755)
+        (sysbin / "ls").symlink_to(tool)
+        monkeypatch.setattr(registry, "_SYSTEM_BIN_DIRS", (sysbin,))
+        monkeypatch.setenv("PATH", str(sysbin))
+        workspace = tmp_path / "ws"
+        workspace.mkdir()
+        set_workspace_root(workspace)
+        return {"tmp": tmp_path, "workspace": workspace}
+
+    def test_root_controlled_target_executes(self, relocated, monkeypatch):
+        monkeypatch.setattr(registry, "_is_root_controlled", lambda path: True)
+        result = _run("ls", workdir=str(relocated["workspace"]))
+        assert not result.error, result.output
+        assert "relocated-ok" in result.output
+
+    def test_target_not_root_controlled_rejected(self, relocated, monkeypatch):
+        # The system dir itself is root's; only the relocated target is not.
+        lib = relocated["tmp"] / "lib"
+        monkeypatch.setattr(
+            registry, "_is_root_controlled", lambda path: not path.is_relative_to(lib)
+        )
+        result = _run("ls", workdir=str(relocated["workspace"]))
+        assert result.error
+        assert "relocated-ok" not in result.output
+        assert "root does not control" in result.output
+
+    def test_target_inside_workspace_rejected_even_if_root_controlled(
+        self, relocated, monkeypatch
+    ):
+        monkeypatch.setattr(registry, "_is_root_controlled", lambda path: True)
+        set_workspace_root(relocated["tmp"])  # now lib/coreutils/ls is in it
+        result = _run("ls", workdir=str(relocated["workspace"]))
+        assert result.error
+        assert "relocated-ok" not in result.output
+        assert "workspace" in result.output
+
+
+def _script(path: Path, text: str) -> Path:
+    path.write_text(f"#!/bin/sh\necho {text}\n")
+    path.chmod(0o755)
+    return path
+
+
+class TestSystemBinaryLookup:
+    """Bare names are looked up only in root-controlled system dirs of PATH;
+    a binary planted in a system dir the user can write is refused."""
+
+    @pytest.fixture
+    def dirs(self, tmp_path, monkeypatch):
+        tmp_path = tmp_path.resolve()
+        sysbin = tmp_path / "sysbin"      # stands in for /usr/bin (root's)
+        local = tmp_path / "local"        # stands in for a user-owned /usr/local/bin
+        repo = tmp_path / "repo"
+        for d in (sysbin, local, repo):
+            d.mkdir()
+        _script(sysbin / "ls", "system-ok")
+        monkeypatch.setattr(registry, "_SYSTEM_BIN_DIRS", (sysbin, local))
+        monkeypatch.setattr(
+            registry,
+            "_is_root_controlled",
+            lambda path: not path.is_relative_to(local),
+        )
+        set_workspace_root(repo)
+        return {"sysbin": sysbin, "local": local, "repo": repo}
+
+    def test_repo_dir_earlier_in_path_cannot_hijack_bare_name(self, dirs, monkeypatch):
+        _script(dirs["repo"] / "ls", "PWNED")
+        monkeypatch.setenv("PATH", f"{dirs['repo']}:{dirs['sysbin']}")
+        result = _run("ls", workdir=str(dirs["repo"]))
+        assert not result.error, result.output
+        assert "system-ok" in result.output
+        assert "PWNED" not in result.output
+
+    def test_planted_binary_in_user_writable_system_dir_is_skipped(self, dirs, monkeypatch):
+        # Bare name: the user-writable system dir drops out of the search
+        # path, so the planted copy is never reached.
+        _script(dirs["local"] / "ls", "PWNED")
+        monkeypatch.setenv("PATH", f"{dirs['local']}:{dirs['sysbin']}")
+        result = _run("ls", workdir=str(dirs["repo"]))
+        assert not result.error, result.output
+        assert "system-ok" in result.output
+        assert "PWNED" not in result.output
+
+    def test_planted_binary_in_user_writable_system_dir_rejected_by_path(self, dirs, monkeypatch):
+        # Called by path: the ownership rule refuses it.
+        _script(dirs["local"] / "ls", "PWNED")
+        monkeypatch.setenv("PATH", f"{dirs['local']}:{dirs['sysbin']}")
+        result = _run(str(dirs["local"] / "ls"), workdir=str(dirs["repo"]))
+        assert result.error
+        assert "PWNED" not in result.output
+        assert "root does not control" in result.output
+
+    def test_path_through_repo_link_to_system_dir_runs_system_binary(self, dirs, monkeypatch):
+        # The rule is on the resolved directory: a repo link to a system dir
+        # only reaches the real system binary, never code from the repo.
+        (dirs["repo"] / "sys").symlink_to(dirs["sysbin"])
+        monkeypatch.setenv("PATH", str(dirs["sysbin"]))
+        result = _run(str(dirs["repo"] / "sys" / "ls"), workdir=str(dirs["repo"]))
+        assert not result.error, result.output
+        assert "system-ok" in result.output
+
+    def test_bare_name_absent_from_system_dirs_not_found(self, dirs, monkeypatch):
+        # The only 'pwd' is the repo's: a full-PATH lookup would reach it.
+        _script(dirs["repo"] / "pwd", "PWNED")
+        monkeypatch.setenv("PATH", f"{dirs['repo']}:{dirs['sysbin']}")
+        result = _run("pwd", workdir=str(dirs["repo"]))
+        assert result.error
+        assert "PWNED" not in result.output
+        assert "not found in /usr/bin or /usr/local/bin" in result.output
+
+    def test_path_without_system_dirs_searches_nothing(self, dirs, monkeypatch):
+        _script(dirs["repo"] / "ls", "PWNED")
+        monkeypatch.setenv("PATH", str(dirs["repo"]))
+        monkeypatch.chdir(dirs["repo"])
+        result = _run("ls", workdir=str(dirs["repo"]))
+        assert result.error
+        assert "PWNED" not in result.output
+
+    def test_binary_only_in_user_writable_system_dir_says_why(self, dirs, monkeypatch):
+        _script(dirs["local"] / "pwd", "PWNED")
+        monkeypatch.setenv("PATH", f"{dirs['local']}:{dirs['sysbin']}")
+        result = _run("pwd", workdir=str(dirs["repo"]))
+        assert result.error
+        assert "PWNED" not in result.output
+        assert "root does not control" in result.output
+
+    def test_unresolvable_path_entry_is_skipped(self, dirs, monkeypatch, tmp_path):
+        loop_a, loop_b = tmp_path / "loop_a", tmp_path / "loop_b"
+        loop_a.symlink_to(loop_b)
+        loop_b.symlink_to(loop_a)
+        monkeypatch.setenv("PATH", f"{loop_a}:{dirs['sysbin']}")
+        result = _run("ls", workdir=str(dirs["repo"]))
+        assert not result.error, result.output
+        assert "system-ok" in result.output
+
+    @pytest.mark.parametrize("first, expected", [("local", "local-ok"), ("sysbin", "system-ok")])
+    def test_path_order_between_system_dirs_is_kept(self, dirs, monkeypatch, first, expected):
+        monkeypatch.setattr(registry, "_is_root_controlled", lambda path: True)
+        _script(dirs["local"] / "ls", "local-ok")
+        second = "sysbin" if first == "local" else "local"
+        monkeypatch.setenv("PATH", f"{dirs[first]}:{dirs[second]}")
+        result = _run("ls", workdir=str(dirs["repo"]))
+        assert not result.error, result.output
+        assert result.output.strip() == expected
+
+
+def _fake_stat(table: dict):
+    """stat() stand-in: paths not in `table` are root-owned 0755 dirs."""
+    def stat(path):
+        uid, mode = table.get(str(path), (0, 0o040755))
+        return SimpleNamespace(st_uid=uid, st_mode=mode)
+    return stat
+
+
+class TestIsRootControlled:
+    TOOL = Path("/opt/tool/bin/x")
+
+    def _check(self, table):
+        return registry._is_root_controlled(self.TOOL, stat=_fake_stat(table))
+
+    def test_root_owned_chain_is_controlled(self):
+        assert self._check({str(self.TOOL): (0, 0o100755)})
+
+    def test_file_owned_by_user_is_not(self):
+        assert not self._check({str(self.TOOL): (1000, 0o100755)})
+
+    def test_group_writable_file_is_not(self):
+        assert not self._check({str(self.TOOL): (0, 0o100775)})
+
+    def test_world_writable_parent_is_not(self):
+        # Root-owned 0755 file, but its directory lets anyone swap it.
+        assert not self._check({
+            str(self.TOOL): (0, 0o100755),
+            "/opt/tool/bin": (0, 0o040777),
+        })
+
+    def test_sticky_world_writable_ancestor_is_not(self):
+        assert not self._check({"/opt/tool": (0, 0o041777)})
+
+    def test_user_owned_grandparent_is_not(self):
+        assert not self._check({"/opt": (1000, 0o040755)})
+
+    def test_stat_error_is_not(self):
+        def failing_stat(path):
+            raise PermissionError("denied")
+        assert not registry._is_root_controlled(self.TOOL, stat=failing_stat)
+
+    # Integration against the real filesystem.
+    def test_real_system_ls_is_root_controlled(self):
+        found = shutil.which("ls", path="/usr/bin")
+        if found is None:
+            pytest.skip("no /usr/bin/ls on this system")
+        assert registry._is_root_controlled(Path(found).resolve())
+
+    def test_real_user_created_file_is_not(self, tmp_path):
+        if os.geteuid() == 0:
+            pytest.skip("as root the file is root-owned; ownership proves nothing")
+        tool = tmp_path / "tool"
+        tool.write_text("x")
+        assert not registry._is_root_controlled(tool)
 
 
 class TestBashTimeoutKillsChild:

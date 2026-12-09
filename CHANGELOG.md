@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Security — bash
+
+- **Un enlace del repo ya no puede colarse como binario permitido** (T1-8, hallazgo del 2026-12-09). La comprobación miraba solo dónde vivía el **destino** final, así que un enlace commitado `./ls → /usr/bin/python3` pasaba la allowlist como `ls` y ejecutaba Python. Ahora, si `argv[0]` lleva barra, el directorio del fichero, con los enlaces ya resueltos, tiene que ser `/usr/bin` o `/usr/local/bin` (`_resolve_system_binary`): un enlace del repo a uno de ellos solo alcanza el binario del sistema.
+- **El agente ya no puede plantar su propio binario en un directorio del sistema escribible.** Donde el usuario es dueño de `/usr/local/bin` (Homebrew en macOS Intel, imágenes Docker con `chown`), `cp /usr/bin/python3 /usr/local/bin/ls` y después `ls -c …` ejecutaba Python. Ahora root tiene que controlar de punta a punta el directorio de la entrada y el destino final: dueño root y sin escritura de grupo ni de otros en ellos ni en ningún directorio por encima (`_is_root_controlled`). En Debian 13, Ubuntu 26.04, Fedora 43 y Arch, `/usr/local/bin` es `root:root 755` y nada cambia. Si `/usr/bin` o `/usr/local/bin` (o un directorio por encima) admite escritura de grupo u otros —también por una ACL POSIX, que se ve en los bits de grupo—, `bash` no ejecuta nada de ese directorio: falla cerrada a propósito y el mensaje dice por qué.
+- **Compatibilidad**: un nombre sin barra se busca solo en las entradas del `PATH` que son `/usr/bin` o `/usr/local/bin` controlados por root, respetando su orden. Un shim o un enlace en `~/.local/bin` o en el repo ya no tapa al binario del sistema (se ignora en vez de ejecutarse o de provocar un rechazo). Un binario que solo exista fuera de esos dos directorios sigue sin ejecutarse, como antes.
+
+### Fixed — bash
+
+- **La tool `bash` vuelve a funcionar en Ubuntu 26.04.** Allí `/usr/bin/ls` es un enlace a `/usr/lib/cargo/bin/coreutils/ls` (coreutils en Rust) y la política rechazaba todo destino fuera de `/usr/bin` y `/usr/local/bin`: `bash` no podía ejecutar ni `ls`, y la CI, que corre en `ubuntu-latest` (hoy 26.04), estaba en rojo con 18 tests. Ahora un destino en otra ruta se acepta si root lo controla de punta a punta y no está en el workspace. Alcance: distros cuya entrada de `/usr/bin` lleva a un fichero con el nombre de la utilidad (Ubuntu 26.04 usa un enlace físico por utilidad). Sin soporte (tampoco lo estaban antes): sistemas cuyas utilidades no están en `/usr/bin` ni en `/usr/local/bin` (NixOS, Guix, o un `/bin` no fusionado con `/usr/bin`); y, nuevo, binarios multicall alcanzados por enlace simbólico (estilo busybox), que recibirían su propio nombre.
+
 ### Security — log
 
 - El token del bot de Telegram ya no se escribe en `~/.bytia-kode/logs/bytia-kode.log` (hallazgo del 2026-11-26). La API de Telegram lleva el token en la URL y `httpx` registraba cada petición con la URL completa: con el log en INFO entraba el token entero en cada sondeo. Ahora `httpx` y `httpcore` pasan a WARNING y el manejador del log lleva un filtro que tapa el token del bot en cualquier línea y en cualquier traza, tanto dentro de una URL como suelto. Si el log raíz ya estaba montado al cargar el paquete, el filtro se añade a sus manejadores.
