@@ -60,7 +60,7 @@ Agente CLI propio (Python 3.11+ / Textual): agente + skills + terminal.
 - **Release 0.9.2** (`7c95986`, tag `v0.9.2`): publicada con aprobación del Socio; GitHub Release con las notas del CHANGELOG (que ahora recoge también las 3 entradas del 15-nov que faltaban).
 - **Reproducir la CI en local**: kit en `~/Work/kode-t18-binarios-20261209/ci-u2604/` (Dockerfile + `LEEME.md`).
 - **Sin soporte, documentado**: agente como root, `/usr/bin` escribible por grupo (falla cerrada), NixOS/Guix/`/bin` no fusionado, multicall por enlace simbólico.
-- **Observación sin tocar**: `422a368` y `a6f165e` llevan trailer `Claude Code <noreply@anthropic.com>` en vez de BytIA; corregirlo exige force-push a `main` (decide el Socio).
+- **Decidido (Socio, 9-dic)**: `422a368` y `a6f165e` se quedan con su trailer `Claude Code <noreply@anthropic.com>` — no merece un force-push a `main`. No reproponerlo.
 
 ### Cierre de sesión — 2026-10-26
 
