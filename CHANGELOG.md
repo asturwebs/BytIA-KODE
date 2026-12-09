@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-09
+
 ### Security — bash
 
 - **Un enlace del repo ya no puede colarse como binario permitido** (T1-8, hallazgo del 2026-12-09). La comprobación miraba solo dónde vivía el **destino** final, así que un enlace commitado `./ls → /usr/bin/python3` pasaba la allowlist como `ls` y ejecutaba Python. Ahora, si `argv[0]` lleva barra, el directorio del fichero, con los enlaces ya resueltos, tiene que ser `/usr/bin` o `/usr/local/bin` (`_resolve_system_binary`): un enlace del repo a uno de ellos solo alcanza el binario del sistema.
@@ -15,6 +17,19 @@
 ### Security — log
 
 - El token del bot de Telegram ya no se escribe en `~/.bytia-kode/logs/bytia-kode.log` (hallazgo del 2026-11-26). La API de Telegram lleva el token en la URL y `httpx` registraba cada petición con la URL completa: con el log en INFO entraba el token entero en cada sondeo. Ahora `httpx` y `httpcore` pasan a WARNING y el manejador del log lleva un filtro que tapa el token del bot en cualquier línea y en cualquier traza, tanto dentro de una URL como suelto. Si el log raíz ya estaba montado al cargar el paquete, el filtro se añade a sus manejadores.
+
+### Added — límite central de tamaño para los resultados de herramientas
+
+- Un `file_read` de 201 KB agotaba la ventana del motor y el modelo respondía vacío (2026-11-15): `file_read` limitaba líneas, no bytes. Ahora todo resultado de herramienta pasa por un único límite (`tools/output_guard.py`, 48 000 caracteres por defecto, `KODE_MAX_TOOL_RESULT_CHARS`) que conserva el principio y el final con un marcador hacia el original, guardado en `tool-results/<sesión>/` dentro del directorio de datos (permisos 0600, tope 5 MB, purga a los 7 días). La TUI sigue mostrando el resultado entero y `bash` deja de recortar por su cuenta.
+
+### Fixed — contexto
+
+- **Se detecta la ventana real del servidor.** Con Unsloth Studio el límite se quedaba en 262 144 tokens porque solo se leía `--ctx-size`, y la compactación no llegaba a saltar. Ahora se leen `context_length`, `max_context_length` y `vram_fit_context_length` de `/v1/models` (Studio solo los publica con el modelo cargado; `native_context_length` no se usa, porque es el máximo del modelo y no la ventana servida).
+- **Un turno sin texto ni llamadas a herramientas ya no deja la UI colgada** en «[procesando herramientas...]»: se muestra como error en la TUI y en Telegram, y el orquestador lo eleva.
+
+### Fixed — panel de agentes de herdr
+
+- Una TUI reiniciada ya no desaparece del panel. herdr descarta en silencio los reportes cuyo `--seq` no supera al último aceptado, y el contador volvía a 1 en cada arranque. Ahora `--seq` es un timestamp en milisegundos con guarda para el mismo milisegundo, también en `report-agent-session`.
 
 ### Cambiado — tests y limpieza
 
