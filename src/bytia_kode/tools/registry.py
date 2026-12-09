@@ -404,12 +404,6 @@ def _resolve_system_binary(name: str) -> Path:
     return target
 
 
-_DANGEROUS_PATTERNS = [
-    (r"<<", "heredoc"),
-    (r"(?<!<)>(?!>)", "output redirection"),
-]
-
-
 def _load_allowed_binaries() -> set[str]:
     try:
         from bytia_kode.config import load_config

@@ -50,6 +50,11 @@ class TestAllowlistTrim:
     def test_kept_binaries_unchanged(self):
         assert _DEFAULT_BINARIES == KEPT_BINARIES
 
+    def test_suite_runs_with_default_allowlist(self):
+        # The live allowlist is built at import from the developer's
+        # ~/.bytia-kode/.env; conftest pins it so local runs match CI.
+        assert registry._ALLOWED_BINARIES == _DEFAULT_BINARIES
+
     def test_extra_binaries_still_merge_as_operator_valve(self, monkeypatch):
         monkeypatch.setenv("EXTRA_BINARIES", "python")
         from bytia_kode.tools.registry import _load_allowed_binaries
@@ -635,6 +640,9 @@ class TestBashTimeoutKillsChild:
         monkeypatch.setattr(
             "bytia_kode.tools.registry.asyncio.create_subprocess_exec", _fake_spawn
         )
+        # The spawn is faked, so the binary is never run: skip the real
+        # lookup so the test does not depend on this host's /usr/bin/ls.
+        monkeypatch.setattr(registry, "_resolve_system_binary", lambda name: Path("/usr/bin") / name)
 
         def on_subprocess(p):
             events.append("report:alive" if p is not None else "report:dead")

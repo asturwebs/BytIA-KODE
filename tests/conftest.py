@@ -23,3 +23,14 @@ def _jeval_hermetic(monkeypatch, tmp_path):
     monkeypatch.setattr(guardrail, "STATE_DIR", tmp_path / "jev-router")
     monkeypatch.setattr(guardrail, "_gate", None)
     monkeypatch.setenv("JEVAL_MODE", "off")
+
+
+@pytest.fixture(autouse=True)
+def _allowlist_hermetic(monkeypatch):
+    """La allowlist viva de la tool bash se construye al importar registry
+    con el EXTRA_BINARIES del ~/.bytia-kode/.env del desarrollador: en local
+    la suite corría con binarios que la CI no tiene. Cada test arranca con
+    la allowlist por defecto; los que necesitan otra la amplían ellos."""
+    from bytia_kode.tools import registry
+
+    monkeypatch.setattr(registry, "_ALLOWED_BINARIES", set(registry._DEFAULT_BINARIES))
