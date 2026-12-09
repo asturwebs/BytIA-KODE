@@ -48,6 +48,16 @@ _FAMILY_MAP = {
     "deepseek": "DeepSeek",
 }
 
+# Human-readable label per provider slot, injected into the runtime template.
+# Keys mirror ProviderManager.get() slot names.
+_PROVIDER_LABELS = {
+    "primary": "llama.cpp router",
+    "fallback": "Z.AI Cloud API",
+    "deepseek": "DeepSeek Cloud API",
+    "local": "Ollama",
+    "unsloth": "Unsloth Studio",
+}
+
 
 def _load_yaml_resource(filename: str) -> dict[str, Any]:
     try:
@@ -295,6 +305,7 @@ class Agent:
         self._initialized = False
         self._sp_cache: str | None = None
         self._sp_cache_msg_count: int = 0
+        self._sp_provider: str | None = None
         self._last_tool_key: str = ""
         self._same_tool_count: int = 0
         self._tool_error_memory: dict[str, dict[str, str]] = {}
@@ -376,14 +387,35 @@ class Agent:
         self._identity_dirty = True
         self._sp_cache = None
 
+    def _active_provider(self) -> tuple[str, Any]:
+        """Provider the CURRENT session uses: the TUI pin wins over the primary.
+
+        A session pinned to unsloth must not be told it runs on the llama.cpp
+        router. Falls back to primary when nothing is pinned or the slot is
+        missing (e.g. minimal test configs).
+        """
+        name = getattr(self.providers, "pinned", None) or "primary"
+        try:
+            return name, self.providers.get(name)
+        except (ValueError, AttributeError):
+            return "primary", self.providers.primary
+
     def _apply_template_vars(self, payload: dict) -> dict:
-        """Resolve {{var}} placeholders in kernel/runtime YAML with runtime values."""
+        """Resolve {{var}} placeholders in the WHOLE kernel/runtime payload.
+
+        Two fixes (2026-12-09, session tui_fa3215e8): (1) values come from the
+        active session provider, not the manager's primary — a session on
+        Unsloth was being told its engine was the router; (2) substitution is
+        recursive over every mapping/list, because limiting it to
+        ``runtime_profile`` left ``engine:`` placeholders unresolved and
+        silently kept stale hardcoded engine data.
+        """
         import copy
 
         payload = copy.deepcopy(payload)
 
+        provider_name, pc = self._active_provider()
         model_name = "desconocido"
-        pc = self.providers._primary
         if (
             pc
             and hasattr(pc, "model")
@@ -398,12 +430,10 @@ class Agent:
                 family = name
                 break
 
-        environment = "llama.cpp router"
+        environment = _PROVIDER_LABELS.get(provider_name, provider_name)
+        endpoint = "desconocido"
         if pc and hasattr(pc, "base_url") and isinstance(pc.base_url, str):
-            if "ollama" in pc.base_url:
-                environment = "Ollama"
-            elif "z.ai" in pc.base_url:
-                environment = "Z.AI Cloud API"
+            endpoint = pc.base_url
 
         context_limit = str(self._max_context_tokens)
         max_output_val = getattr(self.config, "llm_max_tokens", 8192)
@@ -417,19 +447,22 @@ class Agent:
             "{{environment}}": environment,
             "{{engine_id}}": model_name,
             "{{engine_family}}": family,
+            "{{endpoint}}": endpoint,
             "{{context_limit}}": context_limit,
             "{{max_output}}": max_output,
         }
 
-        for key, val in replacements.items():
-            if "runtime_profile" in payload:
-                rp = payload["runtime_profile"]
-                if isinstance(rp, dict):
-                    for rk, rv in rp.items():
-                        if isinstance(rv, str):
-                            rp[rk] = rv.replace(key, val)
+        def _substitute(node: Any) -> Any:
+            if isinstance(node, dict):
+                return {key: _substitute(value) for key, value in node.items()}
+            if isinstance(node, list):
+                return [_substitute(value) for value in node]
+            if isinstance(node, str):
+                for placeholder, value in replacements.items():
+                    node = node.replace(placeholder, value)
+            return node
 
-        return payload
+        return _substitute(payload)
 
     def _workspace_context_block(self) -> str:
         from bytia_kode.tools.registry import workspace_policy_state
@@ -438,18 +471,39 @@ class Agent:
         trusted = state["trusted"]
         trusted_lines = "\n".join(f"  - {p}" for p in trusted) if trusted else "  (none)"
 
+        provider_name, client = self._active_provider()
+        engine_label = _PROVIDER_LABELS.get(provider_name, provider_name)
+        engine_model = getattr(client, "model", "desconocido")
+        if not isinstance(engine_model, str):
+            engine_model = str(engine_model)
+        engine_url = getattr(client, "base_url", "desconocido")
+        if not isinstance(engine_url, str):
+            engine_url = str(engine_url)
+
         return dedent(f"""\
             # Workspace Context (auto-injected)
             - CWD: {state['workspace']}
+            - Active engine (source of truth when asked "what model are you?"): {engine_label} · {engine_url} · model: {engine_model}
             - Workspace mode: {state['mode']} (confined = file tools AND bash jailed; permissive = file tools jailed, bash free; open = all free)
             - Trusted paths beyond the workspace:
             {trusted_lines}
+            - Tool policy: bash is subprocess.exec WITHOUT a shell — no pipes,
+              redirections, chaining or $(subshells); one command per call.
+              curl/wget are not allowlisted and web_fetch blocks
+              localhost/private addresses: use the native tools (grep, file_read,
+              web_fetch on public URLs) instead of probing the shell.
             - A workspace violation error names the active mode and the exits
               (extend workspace.trusted_paths in ~/.bytia-kode/config.yaml or
               switch the mode with /workspace) — follow it instead of guessing.""")
 
     def _build_system_prompt(self) -> str:
         msg_count = len(self.messages)
+        # Hot provider switch (F3/F4-F8): the runtime engine_id must follow the
+        # pinned provider, not the one cached before the switch.
+        provider_name, _ = self._active_provider()
+        if provider_name != self._sp_provider:
+            self._identity_dirty = True
+            self._sp_provider = provider_name
         if (
             self._sp_cache is not None
             and not self._identity_dirty

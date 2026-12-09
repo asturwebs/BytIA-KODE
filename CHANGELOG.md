@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed — identidad del motor
+
+- **El system prompt declara el motor real de la sesión** (hallazgo en `tui_fa3215e8`, 2026-12-09). `_apply_template_vars` leía `providers._primary` y solo sustituía placeholders dentro de `runtime_profile` —que el runtime no tiene—, así que una sesión pinneada en Unsloth no sabía qué modelo la ejecutaba y lo deducía de `.env` y del log del router (conclusión errónea: `gpt-oss-20b`). Ahora usa el provider activo (`pinned`), sustituye los `{{…}}` de todo el payload y `runtime.default.yaml` v1.0.1 publica `engine_id`, `environment`, `engine_family` y `endpoint` reales.
+- **Cambiar de provider en caliente invalida el SP cacheado**: el `engine_id` del runtime sigue al pin (F3/F4-F8) aunque `msg_count` no cambie.
+- **El Workspace Context auto-inyectado declara `Active engine`** y resume la política real de `bash` (subprocess.exec sin shell, `curl` fuera de allowlist, `web_fetch` bloquea localhost) para no gastar llamadas descubriéndola.
+- **Conducta**: al recibir un dato del Socio, repetirlo literal antes de parafrasearlo (incidente: «Qwen v4» transcrito como «Qwen 3.5»).
+- Tests: `TestActiveEngineInSystemPrompt` (5 casos).
+
 ## [0.9.2] - 2026-12-09
 
 ### Security — bash

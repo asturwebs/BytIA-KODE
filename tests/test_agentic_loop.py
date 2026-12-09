@@ -523,6 +523,80 @@ class TestWorkspaceContextInSystemPrompt:
         assert str(trusted) in sp
 
 
+class TestActiveEngineInSystemPrompt:
+    """2026-12-09, sesión tui_fa3215e8: el SP debe declarar el motor REAL.
+
+    La sesión corría sobre Unsloth/Qwen4-35B-A3B-GGUF, pero el prompt no lo
+    decía: el modelo fue a buscarse en el .env y los logs del router y concluyó
+    (mal) que era gpt-oss-20b. El runtime ahora recibe el provider pinneado de
+    la sesión y sus placeholders se sustituyen en TODO el payload.
+    """
+
+    def test_pinned_provider_model_appears_in_sp(self, agent):
+        client = agent.providers._unsloth
+        assert client is not None
+        client.base_url = "http://localhost:8888/v1"
+        client.model = "unsloth/Qwen4-35B-A3B-GGUF"
+        agent.providers.pin("unsloth")
+        try:
+            agent._identity_dirty = True
+            sp = agent._build_system_prompt()
+        finally:
+            agent.providers.pin(None)
+
+        assert "unsloth/Qwen4-35B-A3B-GGUF" in sp
+        assert "Unsloth Studio" in sp
+        assert "auto-detect from models.ini" not in sp
+
+    def test_unpinned_session_reports_primary(self, agent):
+        agent._identity_dirty = True
+        sp = agent._build_system_prompt()
+
+        assert "llama.cpp router" in sp
+
+    def test_no_unresolved_engine_placeholders(self, agent):
+        agent.providers.pin("unsloth")
+        try:
+            agent._identity_dirty = True
+            sp = agent._build_system_prompt()
+        finally:
+            agent.providers.pin(None)
+
+        for placeholder in (
+            "{{environment}}",
+            "{{engine_id}}",
+            "{{engine_family}}",
+            "{{endpoint}}",
+        ):
+            assert placeholder not in sp
+
+    def test_sp_declares_tool_policy(self, agent):
+        agent._identity_dirty = True
+        sp = agent._build_system_prompt()
+
+        assert "subprocess.exec" in sp
+        assert "web_fetch blocks" in sp
+
+    def test_provider_switch_invalidates_cached_engine(self, agent):
+        """Cambiar de provider en caliente no puede dejar el engine_id viejo:
+        el SP está cacheado y msg_count no cambia al pulsar F4."""
+        agent._identity_dirty = True
+        first = agent._build_system_prompt()
+
+        client = agent.providers._unsloth
+        client.base_url = "http://localhost:8888/v1"
+        client.model = "unsloth/Qwen4-35B-A3B-GGUF"
+        agent.providers.pin("unsloth")
+        try:
+            second = agent._build_system_prompt()
+        finally:
+            agent.providers.pin(None)
+
+        assert "llama.cpp router" in first
+        assert "unsloth/Qwen4-35B-A3B-GGUF" in second
+        assert "llama.cpp router" not in second
+
+
 class TestEmptyResponse:
     """Un turno sin texto ni herramientas no puede quedar mudo.
 
