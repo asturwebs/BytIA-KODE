@@ -12,6 +12,10 @@ from bytia_kode.agent import Agent
 @pytest.fixture
 def agent(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    # Hermeticidad: load_identity() lee ~/.bytia-kode/prompts/ del $HOME real.
+    # Un override del desarrollador cambiaría el SP de los tests (y un override
+    # con engine_id fijo anularía los placeholders). Cada test usa su tmp_path.
+    monkeypatch.setattr("bytia_kode.agent.USER_PROMPTS_DIR", tmp_path / "prompts")
     cfg = MagicMock()
     cfg.provider = MagicMock()
     # AST-26: el arranque del Agent lee la política de workspace del config
@@ -100,7 +104,9 @@ class TestAgenticLoopTermination:
             collected.append(chunk)
 
         assert len(agent.messages) == 2
-        assert agent.messages[1].content == "Solo pensando..."
+        # El razonamiento va en reasoning_content, no como respuesta falsa.
+        assert agent.messages[1].content == ""
+        assert agent.messages[1].reasoning_content == "Solo pensando..."
 
     @pytest.mark.asyncio
     async def test_cancellation_saves_partial_and_exits(self, agent):
@@ -548,11 +554,62 @@ class TestActiveEngineInSystemPrompt:
         assert "Unsloth Studio" in sp
         assert "auto-detect from models.ini" not in sp
 
-    def test_unpinned_session_reports_primary(self, agent):
-        agent._identity_dirty = True
-        sp = agent._build_system_prompt()
+    @pytest.mark.asyncio
+    async def test_unpinned_session_reports_effective_provider(self, agent):
+        """Sin pin, el SP debe declarar el provider que atiende el turno (walk),
+        no el primario. Es el incidente tui_fa3215e8 en modo auto."""
+        mock = AsyncMock()
+        mock.model = "unsloth/Qwen4-35B-A3B-GGUF"
+        mock.base_url = "http://localhost:8888/v1"
+        captured = {}
 
-        assert "llama.cpp router" in sp
+        async def _stream(**kwargs):
+            captured.setdefault("messages", kwargs.get("messages", []))
+            yield ("text", "ok")
+
+        mock.chat_stream = _stream
+        agent.providers.get = MagicMock(return_value=mock)
+        agent.providers.get_healthy = MagicMock(return_value=(mock, "unsloth"))
+        agent._initialized = True
+
+        async for _ in agent.chat("hola"):
+            pass
+
+        system = captured["messages"][0].content
+        assert "Unsloth Studio" in system
+        assert "unsloth/Qwen4-35B-A3B-GGUF" in system
+        assert "llama.cpp router" not in system
+
+    def test_model_change_invalidates_cached_engine(self, agent):
+        client = agent.providers._unsloth
+        client.base_url = "http://localhost:8888/v1"
+        client.model = "unsloth/Qwen3.8-27B-GGUF"
+        agent.providers.pin("unsloth")
+        try:
+            agent._identity_dirty = True
+            first = agent._build_system_prompt()
+            client.model = "unsloth/Qwen4-35B-A3B-GGUF"
+            second = agent._build_system_prompt()
+        finally:
+            agent.providers.pin(None)
+
+        assert "unsloth/Qwen3.8-27B-GGUF" in first
+        assert "unsloth/Qwen4-35B-A3B-GGUF" in second
+
+    def test_session_store_roundtrip_reasoning_and_tool_name(self, agent):
+        agent.set_session(source="tui")
+        sid = agent._current_session_id
+        agent._session_store.append_message(
+            sid, "assistant", "", reasoning_content="Pienso", name=None
+        )
+        agent._session_store.append_message(
+            sid, "tool", "[blocked] x", tool_call_id="t1", name="bash"
+        )
+
+        assert agent.load_session_by_id(sid) is True
+        assert agent.messages[0].reasoning_content == "Pienso"
+        assert agent.messages[1].name == "bash"
+        assert agent.messages[1].content == "[blocked] x"
 
     def test_no_unresolved_engine_placeholders(self, agent):
         agent.providers.pin("unsloth")
@@ -567,6 +624,8 @@ class TestActiveEngineInSystemPrompt:
             "{{engine_id}}",
             "{{engine_family}}",
             "{{endpoint}}",
+            "{{context_limit}}",
+            "{{max_output}}",
         ):
             assert placeholder not in sp
 
@@ -595,6 +654,103 @@ class TestActiveEngineInSystemPrompt:
         assert "llama.cpp router" in first
         assert "unsloth/Qwen4-35B-A3B-GGUF" in second
         assert "llama.cpp router" not in second
+
+    @pytest.mark.asyncio
+    async def test_failover_unpinned_sp_declares_new_provider(self, agent):
+        """La condición 1 exige el SP de la iteración POSTERIOR al failover."""
+        failing = AsyncMock()
+        failing.model = "unsloth/Qwen4-35B-A3B-GGUF"
+        failing.base_url = "http://localhost:8888/v1"
+        failing.chat_stream = MagicMock(side_effect=ConnectionError("down"))
+
+        working = AsyncMock()
+        working.model = "qwen3.8-flash-next"
+        working.base_url = "http://localhost:11434/v1"
+        captured = []
+
+        async def _stream(**kwargs):
+            captured.append(kwargs.get("messages", []))
+            yield ("text", "ok")
+
+        working.chat_stream = _stream
+        agent.providers.get = MagicMock(
+            side_effect=lambda name: {"unsloth": failing, "local": working}.get(
+                name, working
+            )
+        )
+        agent.providers.get_healthy = MagicMock(return_value=(failing, "unsloth"))
+        agent._initialized = True
+
+        async for _ in agent.chat("hola"):
+            pass
+
+        system = captured[-1][0].content
+        assert "Ollama" in system
+        assert "qwen3.8-flash-next" in system
+        assert "Unsloth Studio" not in system
+        assert "unsloth/Qwen4-35B-A3B-GGUF" not in system
+
+    def test_cache_invalidates_with_msg_count_model_and_url(self, agent):
+        client = agent.providers._unsloth
+        client.base_url = "http://localhost:8888/v1"
+        client.model = "unsloth/Qwen3.8-27B-GGUF"
+        agent.providers.pin("unsloth")
+        try:
+            agent._identity_dirty = True
+            first = agent._build_system_prompt()
+            agent.messages.append(Message(role="user", content="x"))
+            client.model = "unsloth/Qwen4-35B-A3B-GGUF"
+            second = agent._build_system_prompt()
+            client.base_url = "http://otra:8888/v1"
+            third = agent._build_system_prompt()
+        finally:
+            agent.providers.pin(None)
+
+        assert "unsloth/Qwen3.8-27B-GGUF" in first
+        assert "unsloth/Qwen4-35B-A3B-GGUF" in second
+        assert "Qwen3.8" not in second
+        assert "http://otra:8888/v1" in third
+        assert "http://localhost:8888/v1" not in third
+
+    def test_empty_model_and_url_are_normalized(self, agent):
+        client = agent.providers._unsloth
+        client.model = ""
+        client.base_url = ""
+        agent.providers.pin("unsloth")
+        try:
+            agent._identity_dirty = True
+            sp = agent._build_system_prompt()
+        finally:
+            agent.providers.pin(None)
+
+        assert 'engine_id: ""' not in sp
+        assert 'endpoint: ""' not in sp
+
+
+class TestSessionStorePersistence:
+    """El store conserva lo que la recarga necesita (no solo el texto)."""
+
+    def test_roundtrip_is_error_flag(self, agent):
+        agent.set_session(source="tui")
+        sid = agent._current_session_id
+        agent._session_store.append_message(
+            sid, "tool", "Security: command blocked", name="bash", is_error=True
+        )
+
+        assert agent.load_session_by_id(sid) is True
+        assert agent.messages[0].is_error is True
+
+    def test_cancelled_turn_persists_reasoning_without_sentinel(self, agent):
+        agent.set_session(source="tui")
+        sid = agent._current_session_id
+        agent._persist_cancelled_response("", "Pienso")
+
+        assert agent.messages[-1].content == ""
+        assert agent.messages[-1].reasoning_content == "Pienso"
+
+        assert agent.load_session_by_id(sid) is True
+        assert agent.messages[-1].content == ""
+        assert agent.messages[-1].reasoning_content == "Pienso"
 
 
 class TestEmptyResponse:

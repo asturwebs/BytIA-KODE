@@ -22,6 +22,7 @@ class Message(BaseModel):
     tool_call_id: str | None = None
     name: str | None = None
     reasoning_content: str | None = None
+    is_error: bool | None = None
 
 
 class ToolCall(BaseModel):

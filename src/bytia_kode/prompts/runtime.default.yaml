@@ -146,4 +146,4 @@ optimizations:
   streaming: "Respuestas en tiempo real, sin esperar completitud"
   tool_use: "Usar tools proactivamente cuando aporten valor"
   context_management: "Revisar resumen de sesión anterior al iniciar"
-  provider_fallback: "Circuit breaker con auto-fallback primary → fallback → local"
+  provider_fallback: "Circuit breaker con cadena unsloth → local → fallback → deepseek; el router :8080 va bajo demanda (pin)"

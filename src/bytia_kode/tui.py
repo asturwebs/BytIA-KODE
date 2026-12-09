@@ -544,8 +544,17 @@ class ActivityIndicator(Static):
             self.update(f"  [bold {a}]\u25cf Ready{model_info}{ctx_info}{ws_info}[/]")
 
 
+# Límite de seguridad del preview expandido (colapsado no renderiza texto).
+# 10k se quedaba corto: un razonamiento real puede ser mucho mayor y el usuario
+# veía "N lines total" sin forma de leerlo entero.
+REASONING_PREVIEW_CHARS = 100_000
+# Ctrl+D expande todos los bloques; para no maquetar N×100k de golpe, el total
+# expandido por acción queda acotado. El resto se abre con clic individual.
+REASONING_MAX_EXPANDED_TOTAL = 500_000
+
+
 class ThinkingBlock(Static):
-    """Collapsible reasoning/thinking block. Click or Ctrl+D to toggle."""
+    """Collapsible reasoning/thinking block. Click to toggle; Ctrl+D = all."""
 
     can_focus = True
 
@@ -572,9 +581,24 @@ class ThinkingBlock(Static):
     def toggle(self):
         self._expanded = not self._expanded
 
+    @property
+    def expanded(self) -> bool:
+        return self._expanded
+
+    def set_expanded(self, expanded: bool) -> None:
+        self._expanded = expanded
+
     def append(self, delta: str):
         self.thinking_content += delta
         self._update_display()
+
+    def _reasoning_preview(self) -> str:
+        if len(self.thinking_content) > REASONING_PREVIEW_CHARS:
+            return (
+                self.thinking_content[:REASONING_PREVIEW_CHARS]
+                + f"\n... ({len(self.thinking_content)} chars total)"
+            )
+        return self.thinking_content
 
     def _update_display(self):
         try:
@@ -585,12 +609,9 @@ class ThinkingBlock(Static):
         lines = self.thinking_content.strip().split("\n")
         n_lines = len(lines)
         if self._expanded:
-            preview = self.thinking_content[:10000]
-            if len(self.thinking_content) > 10000:
-                preview += f"\n... ({n_lines} lines total)"
             self.update(Panel(
-                Text(preview, style=f"italic {w}"),
-                title=f"[bold {w}]\U0001f4ad Reasoning ({n_lines} lines)[/] [dim]click/Ctrl+D collapse[/]",
+                Text(self._reasoning_preview(), style=f"italic {w}"),
+                title=f"[bold {w}]\U0001f4ad Reasoning ({n_lines} lines)[/] [dim]click collapse · Ctrl+D all[/]",
                 title_align="left",
                 border_style=w,
                 padding=(0, 1),
@@ -599,7 +620,7 @@ class ThinkingBlock(Static):
         else:
             self.update(Panel(
                 Text(f"  {n_lines} lines of reasoning", style=f"dim italic {w}"),
-                title=f"[bold {w}]\U0001f4ad Reasoning[/] [dim]click/Ctrl+D expand[/]",
+                title=f"[bold {w}]\U0001f4ad Reasoning[/] [dim]click expand · Ctrl+D all[/]",
                 title_align="left",
                 border_style=w,
                 padding=(0, 1),
@@ -763,7 +784,7 @@ class BytIAKODEApp(App):
         Binding("ctrl+m", "show_model", "Model info", show=False),
         Binding("ctrl+t", "show_tools", "List tools", show=False),
         Binding("ctrl+s", "show_skills", "List skills", show=False),
-        Binding("ctrl+d", "toggle_reasoning", "Reasoning", show=False),
+        Binding("ctrl+d", "toggle_reasoning", "Reasoning", show=False, priority=True),
         Binding("ctrl+e", "toggle_safe_mode", "Safe mode", show=False),
         Binding("ctrl+x", "copy_last_code", "Copy code", show=False),
         Binding("ctrl+shift+c", "copy_last_response", "Copy response", show=False),
@@ -1438,12 +1459,74 @@ class BytIAKODEApp(App):
         if not session_id:
             self._add_system_message("Usage: /load <session_id>")
             return
+        if getattr(self, "is_processing", False):
+            self._add_system_message(
+                "No se puede cargar una sesión durante un turno en curso; espera o pulsa Esc."
+            )
+            return
         if self.agent.load_session_by_id(session_id):
+            self._render_session_history()
             self._add_system_message(f"Session loaded: {session_id}")
             self.query_one(ActivityIndicator)._herdr.notify_session(session_id)
             self.query_one(ActivityIndicator)._refresh()
         else:
             self._add_system_message(f"Session not found: {session_id}")
+
+    def _render_session_history(self):
+        """Repinta el historial cargado: texto, razonamiento y tool results.
+
+        /load restauraba el contexto del agente pero la TUI seguía mostrando
+        la conversación anterior (o vacía): ni el texto ni el razonamiento
+        guardado en `reasoning_content` volvían a la pantalla. El razonamiento
+        se monta colapsado (ThinkingBlock) y se omite el placeholder
+        "[procesando herramientas...]" de los turnos con tool calls.
+        """
+        chat = self.query_one("#chat-area", VerticalScroll)
+        chat.remove_children()
+        self.msg_count = 0
+        for msg in getattr(self.agent, "messages", []):
+            role = getattr(msg, "role", "")
+            content = getattr(msg, "content", "") or ""
+            reasoning = getattr(msg, "reasoning_content", None) or ""
+            if role == "assistant":
+                if reasoning:
+                    chat.mount(ThinkingBlock(reasoning))
+                # Turnos sin respuesta de texto: ni los centinelas antiguos ni
+                # los primeros 200 chars del razonamiento son una respuesta.
+                is_sentinel = content in (
+                    "(sin respuesta de texto)",
+                    "(respuesta cancelada)",
+                ) or (reasoning and content == reasoning[:200])
+                if not content or content == "[procesando herramientas...]" or is_sentinel:
+                    continue
+                if content.startswith("[Error: "):
+                    chat.mount(ChatMessage("error", content))
+                else:
+                    chat.mount(ChatMessage("assistant", content))
+                    self.msg_count += 1
+            elif role == "tool":
+                error = getattr(msg, "is_error", None)
+                if error is None:
+                    # Compatibilidad con sesiones previas a la columna is_error.
+                    error = content.startswith(
+                        (
+                            "Error:",
+                            "[blocked]",
+                            "[cancelled by user]",
+                            "Invalid tool call:",
+                            "Security ",
+                        )
+                    )
+                chat.mount(
+                    ToolBlock(getattr(msg, "name", None) or "tool", content, error=error)
+                )
+            elif role in ("user", "system", "error"):
+                chat.mount(ChatMessage(role, content))
+                if role == "user":
+                    self.msg_count += 1
+            else:
+                chat.mount(ChatMessage("system", f"[{role}] {content}".strip()))
+        chat.scroll_end(animate=False)
 
     def _new_session(self):
         self.agent.reset()
@@ -1710,9 +1793,27 @@ class BytIAKODEApp(App):
             self._add_rich_message(Text("Safe mode: OFF", style="bold yellow"))
 
     def action_toggle_reasoning(self):
+        """Ctrl+D alterna TODOS los bloques de razonamiento, no solo el último.
+
+        Si alguno está expandido, colapsa todos; si ninguno lo está, expande
+        hasta el presupuesto total (REASONING_MAX_EXPANDED_TOTAL). Así el atajo
+        siempre alterna y el resto se abre con clic individual.
+        """
         blocks = self.query(ThinkingBlock)
-        if blocks:
-            blocks.last().toggle()
+        if not blocks:
+            return
+        if any(block.expanded for block in blocks):
+            for block in blocks:
+                block.set_expanded(False)
+            return
+        budget = REASONING_MAX_EXPANDED_TOTAL
+        for block in blocks:
+            cost = len(block.thinking_content)
+            if cost <= budget:
+                block.set_expanded(True)
+                budget -= cost
+            else:
+                block.set_expanded(False)
 
     def action_new_session(self):
         self._new_session()

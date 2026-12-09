@@ -305,7 +305,10 @@ class Agent:
         self._initialized = False
         self._sp_cache: str | None = None
         self._sp_cache_msg_count: int = 0
-        self._sp_provider: str | None = None
+        self._sp_identity_key: tuple[str, str, str] | None = None
+        # Provider que atendió la última petición (walk auto o failover). Sin
+        # pin, es la única fuente fiable para el SP; pinned solo refleja F3.
+        self._used_provider: str | None = None
         self._last_tool_key: str = ""
         self._same_tool_count: int = 0
         self._tool_error_memory: dict[str, dict[str, str]] = {}
@@ -388,16 +391,20 @@ class Agent:
         self._sp_cache = None
 
     def _active_provider(self) -> tuple[str, Any]:
-        """Provider the CURRENT session uses: the TUI pin wins over the primary.
+        """Provider the CURRENT session uses: pin → last used → primary.
 
-        A session pinned to unsloth must not be told it runs on the llama.cpp
-        router. Falls back to primary when nothing is pinned or the slot is
-        missing (e.g. minimal test configs).
+        The pin (F3/F4-F8) wins; without it, the provider that actually served
+        the last turn (auto walk or failover) is the truthful value. A session
+        on Unsloth must not be told it runs on the llama.cpp router.
         """
-        name = getattr(self.providers, "pinned", None) or "primary"
+        name = (
+            getattr(self.providers, "pinned", None)
+            or getattr(self, "_used_provider", None)
+            or "primary"
+        )
         try:
             return name, self.providers.get(name)
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError, KeyError):
             return "primary", self.providers.primary
 
     def _apply_template_vars(self, payload: dict) -> dict:
@@ -420,7 +427,8 @@ class Agent:
             pc
             and hasattr(pc, "model")
             and isinstance(pc.model, str)
-            and pc.model != "auto"
+            and pc.model.strip()
+            and pc.model not in ("auto", "None")
         ):
             model_name = pc.model
 
@@ -432,7 +440,12 @@ class Agent:
 
         environment = _PROVIDER_LABELS.get(provider_name, provider_name)
         endpoint = "desconocido"
-        if pc and hasattr(pc, "base_url") and isinstance(pc.base_url, str):
+        if (
+            pc
+            and hasattr(pc, "base_url")
+            and isinstance(pc.base_url, str)
+            and pc.base_url.strip()
+        ):
             endpoint = pc.base_url
 
         context_limit = str(self._max_context_tokens)
@@ -474,11 +487,11 @@ class Agent:
         provider_name, client = self._active_provider()
         engine_label = _PROVIDER_LABELS.get(provider_name, provider_name)
         engine_model = getattr(client, "model", "desconocido")
-        if not isinstance(engine_model, str):
-            engine_model = str(engine_model)
+        if not isinstance(engine_model, str) or engine_model in ("", "auto", "None"):
+            engine_model = "desconocido"
         engine_url = getattr(client, "base_url", "desconocido")
-        if not isinstance(engine_url, str):
-            engine_url = str(engine_url)
+        if not isinstance(engine_url, str) or not engine_url:
+            engine_url = "desconocido"
 
         return dedent(f"""\
             # Workspace Context (auto-injected)
@@ -498,12 +511,17 @@ class Agent:
 
     def _build_system_prompt(self) -> str:
         msg_count = len(self.messages)
-        # Hot provider switch (F3/F4-F8): the runtime engine_id must follow the
-        # pinned provider, not the one cached before the switch.
-        provider_name, _ = self._active_provider()
-        if provider_name != self._sp_provider:
+        # Provider/model/URL switch (F3/F4-F8, /use, failover): the runtime
+        # engine_id must follow the effective engine, not the cached one.
+        provider_name, provider_client = self._active_provider()
+        identity_key = (
+            provider_name,
+            str(getattr(provider_client, "model", "")),
+            str(getattr(provider_client, "base_url", "")),
+        )
+        if identity_key != self._sp_identity_key:
             self._identity_dirty = True
-            self._sp_provider = provider_name
+            self._sp_identity_key = identity_key
         if (
             self._sp_cache is not None
             and not self._identity_dirty
@@ -878,6 +896,7 @@ class Agent:
                     content=safe_output,
                     tool_call_id=tool_call.id,
                     name=tool_name,
+                    is_error=result.error,
                 )
             )
             # Auto-save tool results
@@ -888,6 +907,7 @@ class Agent:
                     content=safe_output or "",
                     tool_call_id=tool_call.id,
                     name=tool_name,
+                    is_error=result.error,
                 )
 
     def _get_tool_error_key(self, tool_name: str, arguments: dict) -> str | None:
@@ -942,6 +962,7 @@ class Agent:
         client, used_provider = self.providers.get_healthy(provider)
         provider = used_provider
         provider_client = client
+        self._used_provider = used_provider
         yield ("provider_used", used_provider)
         tool_defs = self.tools.get_tool_defs()
         await self._manage_context(provider_client)
@@ -985,7 +1006,7 @@ class Agent:
                         tool_calls_accum = data
             except AgentCancelledError:
                 yield "\n[interrupted]"
-                self._persist_cancelled_response(response_text)
+                self._persist_cancelled_response(response_text, reasoning_text)
                 return
             except (
                 TimeoutError,
@@ -1018,6 +1039,7 @@ class Agent:
                 if remaining:
                     provider = remaining[0]
                     provider_client = self.providers.get(provider)
+                    self._used_provider = provider
                     yield ("provider_used", provider)
                     continue
                 self.messages.append(
@@ -1036,7 +1058,7 @@ class Agent:
                 # La cancelación aterrizó durante el stream pero el generador
                 # terminó sin entregar otro chunk — mismo cleanup estructurado.
                 if response_text or reasoning_text:
-                    self._persist_cancelled_response(response_text)
+                    self._persist_cancelled_response(response_text, reasoning_text)
                 break
 
             msg_count_before = len(self.messages)
@@ -1047,11 +1069,10 @@ class Agent:
             elif response_text:
                 stored_content = response_text
             else:
-                stored_content = (
-                    reasoning_text[:200]
-                    if reasoning_text
-                    else "(sin respuesta de texto)"
-                )
+                # El razonamiento va en reasoning_content y se pinta como
+                # ThinkingBlock. Guardarlo también como content lo convertía en
+                # una respuesta falsa al recargar la sesión.
+                stored_content = ""
 
             self.messages.append(
                 Message(
@@ -1199,6 +1220,7 @@ class Agent:
         self._current_session_id = session_id
         self.messages = messages
         self._persisted_count = len(self.messages)
+        self._used_provider = None
         self._reset_tool_flag()
         logger.info("Session loaded: %s (%d messages)", session_id, len(messages))
         return True
@@ -1247,6 +1269,7 @@ class Agent:
                     tool_call_id=row.get("tool_call_id"),
                     name=row.get("name"),
                     reasoning_content=row.get("reasoning_content"),
+                    is_error=row.get("is_error"),
                 )
             )
         return messages
@@ -1255,6 +1278,8 @@ class Agent:
         """Clear conversation history. Note: does NOT delete the session from disk."""
         self.messages.clear()
         self._current_session_id = None
+        self._used_provider = None
+        self._identity_dirty = True
 
     def interrupt(self) -> None:
         """Signal the agentic loop to stop after current chunk."""
@@ -1273,16 +1298,28 @@ class Agent:
         for cb in self.on_subprocess:
             cb(process)
 
-    def _persist_cancelled_response(self, response_text: str) -> None:
-        """Cleanup estructurado del turno cancelado: el parcial (o el
-        placeholder si no llegó texto) se persiste en memoria y en sesión."""
-        stored_cancel = response_text or "(respuesta cancelada)"
-        self.messages.append(Message(role="assistant", content=stored_cancel))
+    def _persist_cancelled_response(
+        self, response_text: str, reasoning_text: str = ""
+    ) -> None:
+        """Cleanup estructurado del turno cancelado.
+
+        Sin texto no se guarda un centinela como respuesta: el razonamiento va
+        en reasoning_content y el turno se muestra como interrumpido en vivo.
+        """
+        stored_cancel = response_text or ""
+        self.messages.append(
+            Message(
+                role="assistant",
+                content=stored_cancel,
+                reasoning_content=reasoning_text or None,
+            )
+        )
         if self._current_session_id:
             self._session_store.append_message(
                 self._current_session_id,
                 role="assistant",
                 content=stored_cancel,
+                reasoning_content=reasoning_text or None,
             )
 
     async def kill(self) -> None:

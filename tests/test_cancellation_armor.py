@@ -131,8 +131,9 @@ class TestCancelledMessagePersistedInSession:
         assert "no debe guardarse" not in rows[1]["content"]
 
     @pytest.mark.asyncio
-    async def test_reasoning_only_cancel_stores_placeholder(self, agent):
-        """Cancel con sólo reasoning (sin texto) guarda el placeholder explícito."""
+    async def test_reasoning_only_cancel_persists_reasoning(self, agent):
+        """Cancel con sólo reasoning (sin texto): el razonamiento se guarda en
+        reasoning_content y content queda vacío (no se inventa una respuesta)."""
 
         async def _stream(**kwargs):
             yield "reasoning", "pensando sin texto aún..."
@@ -148,13 +149,14 @@ class TestCancelledMessagePersistedInSession:
 
         rows = agent._session_store.load_messages(sid)
         assert rows[1]["role"] == "assistant"
-        assert rows[1]["content"] == "(respuesta cancelada)"
+        assert rows[1]["content"] == ""
+        assert rows[1]["reasoning_content"] == "pensando sin texto aún..."
 
     @pytest.mark.asyncio
-    async def test_cancel_before_first_chunk_stores_placeholder(self, agent):
+    async def test_cancel_before_first_chunk_persists_empty_turn(self, agent):
         """Cancel que aterriza antes del primer chunk: el turno queda grabado
-        como cancelado (ANTES de AST-24 no dejaba nada — cambio deliberado:
-        la transcripción registra que hubo respuesta cortada)."""
+        como cancelado, sin content inventado (ANTES de AST-24 no dejaba nada —
+        cambio deliberado: la transcripción registra que hubo respuesta cortada)."""
 
         async def _stream(**kwargs):
             agent._cancel_event.set()
@@ -170,7 +172,7 @@ class TestCancelledMessagePersistedInSession:
 
         rows = agent._session_store.load_messages(sid)
         assert [r["role"] for r in rows] == ["user", "assistant"]
-        assert rows[1]["content"] == "(respuesta cancelada)"
+        assert rows[1]["content"] == ""
         assert not any("primer chunk" in str(c) for c in collected)
 
 

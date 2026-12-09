@@ -8,7 +8,26 @@
 - **Cambiar de provider en caliente invalida el SP cacheado**: el `engine_id` del runtime sigue al pin (F3/F4-F8) aunque `msg_count` no cambie.
 - **El Workspace Context auto-inyectado declara `Active engine`** y resume la política real de `bash` (subprocess.exec sin shell, `curl` fuera de allowlist, `web_fetch` bloquea localhost) para no gastar llamadas descubriéndola.
 - **Conducta**: al recibir un dato del Socio, repetirlo literal antes de parafrasearlo (incidente: «Qwen v4» transcrito como «Qwen 3.5»).
-- Tests: `TestActiveEngineInSystemPrompt` (5 casos).
+- Tests: `TestActiveEngineInSystemPrompt` (identidad, failover y caché) y `TestSessionStorePersistence`.
+
+### Fixed — TUI (historial y razonamiento)
+
+- **`/load` repinta el historial**: texto, `ThinkingBlock` (colapsado) y `ToolBlock` de la sesión cargada; el placeholder `[procesando herramientas...]` no se pinta. Antes el contexto se restauraba pero la pantalla seguía mostrando la conversación anterior.
+- **Ctrl+D alterna todos los bloques de razonamiento**, no solo el último: si alguno está expandido colapsa todos; si ninguno lo está, expande hasta el presupuesto de 500k (`REASONING_MAX_EXPANDED_TOTAL`); el resto se abre con clic.
+- **El preview expandido sube de 10k a 100k chars** (`REASONING_PREVIEW_CHARS`). El razonamiento se guardaba entero en `reasoning_content`, pero la vista lo cortaba a 10k.
+- Tests: `tests/test_tui_history.py`.
+
+### Fixed — ronda adversarial D (2026-12-09)
+
+- **El SP declara el provider que atiende el turno también sin pin**: `_used_provider` se fija con el resultado de `get_healthy` y en cada failover; `_active_provider` = pin → usado → primario. Antes, en modo auto, el SP decía «llama.cpp router» aunque respondiera Unsloth (el mismo incidente, por el camino de arranque).
+- **La caché del SP invalida por provider + modelo + URL**, no solo por nombre: `/use` y el poll del router ya no dejan un `engine_id` viejo conviviendo con un `Active engine` nuevo.
+- **Turnos sin texto**: no se guarda el razonamiento ni un centinela como `content`; al recargar no se pintan como respuesta. Los `[Error: …]` se pintan como error y los tool `[blocked]`/`[cancelled]` con ❌.
+- **Ctrl+D con `priority=True`**: llega aunque el foco esté en el prompt. Tope de expansión total 500k (`REASONING_MAX_EXPANDED_TOTAL`).
+- **`/load` bloqueado durante un turno**; los roles desconocidos ya no se descartan en silencio.
+- **El flag de error de tool se persiste** (`messages.is_error`, migración `ALTER TABLE`): la recarga ya no adivina por prefijos; una salida con `Error:` pero `is_error=False` no se pinta como fallo.
+- **Cancelación sin respuesta falsa**: el turno cancelado guarda `content=""` y el razonamiento en `reasoning_content`; `(respuesta cancelada)` de sesiones antiguas no se pinta como respuesta.
+- **Ctrl+D reversible con presupuesto**: si alguno está expandido, colapsa todos; si ninguno, expande hasta 500k.
+- Tests: round-trip real del `SessionStore` (reasoning + name + is_error), failover sin pin (SP posterior), caché por `msg_count`/modelo/URL, tecla real, presupuesto con segunda pulsación, errores de tool y cancelación.
 
 ## [0.9.2] - 2026-12-09
 
