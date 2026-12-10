@@ -1,14 +1,24 @@
 version: 2
 updates:
-  # Dependencias Python (pyproject.toml / uv.lock).
-  # Nota: se usa el ecosistema "pip" (estable y documentado por GitHub);
-  # si el soporte nativo de "uv" se consolida, migrar esta entrada.
-  - package-ecosystem: "pip"
+  # Dependencias Python (pyproject.toml + uv.lock).
+  # Ecosistema "uv" (soportado por Dependabot): actualiza el lock, que es lo
+  # que fija las versiones reales. El antiguo "pip" solo tocaba los rangos de
+  # pyproject.toml y el lock envejecía (2026-12-10: msgpack y filelock con
+  # avisos de seguridad sin subir). Menores y parches llegan agrupados en un
+  # PR semanal; las mayores, cada una en el suyo.
+  - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
+    groups:
+      python-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
     labels:
       - "dependencies"
       - "security"

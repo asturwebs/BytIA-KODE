@@ -8,6 +8,30 @@ permissions:
   contents: read
 
 jobs:
+  audit:
+    # Avisos de seguridad de TODO uv.lock (extras y grupos incluidos), contra
+    # OSV. Origen (2026-12-10): 31 alertas de Dependabot acumuladas y su PR de
+    # seguridad (#13) cinco semanas sin fusionar. Las alertas avisaban y nadie
+    # las miraba: ahora un aviso con arreglo pone la CI en rojo.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          # `uv audit` es experimental en uv: versión fija para que la CI no
+          # cambie sola. Subirla a mano y comprobar que el job sigue en verde.
+          version: "0.13.13"
+      - name: Audit uv.lock (OSV)
+        # --locked: falla también si uv.lock no está al día con pyproject.toml.
+        # Excepción documentada; --ignore-until-fixed la retira sola en cuanto
+        # haya versión corregida (entonces la CI pasa a rojo: subir el lock).
+        #   PYSEC-2026-2447 — diskcache, deserialización pickle insegura. Solo
+        #   entra con llama-cpp-python (extra [local]); KODE no importa
+        #   llama_cpp ni usa su caché en disco.
+        run: >-
+          uv audit --locked --preview-features audit-command
+          --ignore-until-fixed PYSEC-2026-2447
+
   validate:
     runs-on: ubuntu-latest
     steps:
