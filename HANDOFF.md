@@ -71,6 +71,15 @@ Agente CLI propio (Python 3.11+ / Textual): agente + skills + terminal.
 - **Correcciones r3**: `is_error` persistido (columna + migración), cancelación sin centinela (razonamiento en `reasoning_content`), Ctrl+D reversible con presupuesto, normalización de model/URL vacíos, `KeyError` capturado, reset de `_used_provider`, docstrings y cadena de fallback del runtime.
 - **Verificación post-r3**: `pytest` global **772/772**; `check_secrets.py --all` limpio. Commit **f6b5b65** en `main`, CI verde.
 - **Release aplazada** (decisión del Socio, 2026-12-09): los cambios se acumulan en `[Unreleased]`; sin bump, tag ni publish hasta nueva orden.
+
+### Pendientes próxima tanda (2026-12-10)
+
+1. Verificar `save_current_session`: ¿pierde `reasoning_content`/`is_error` al re-guardar mensajes no persistidos? Es el más serio si se confirma.
+2. Unificar el mapeo rol→widget entre la vista en vivo y `_render_session_history`; de paso, devolver el botón «Escuchar» al historial recargado.
+3. `load_system_prompt()` es un segundo renderizador del SP sin `_apply_template_vars`: unificar o eliminar.
+4. Medir el rendimiento real de la TUI (500 mensajes, 2.000 deltas) y fijar un umbral, no solo el tope teórico de 500k.
+5. `msg_count`: sin lector y sin reset en `/new`, `/reset` y `/clear`.
+6. Probar el `content=""` en el payload al provider (turno solo-razonamiento seguido de otro mensaje: ¿400?).
 - **Pendiente**: el botón "Escuchar" no se recrea en el historial recargado (deliberado, para no duplicar audio).
 - **Reproducir la CI en local**: kit en `~/Work/kode-t18-binarios-20261209/ci-u2604/` (Dockerfile + `LEEME.md`).
 - **Sin soporte, documentado**: agente como root, `/usr/bin` escribible por grupo (falla cerrada), NixOS/Guix/`/bin` no fusionado, multicall por enlace simbólico.
