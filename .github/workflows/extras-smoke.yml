@@ -1,0 +1,42 @@
+name: extras-smoke
+
+# Smoke de los extras que la suite no ejercita. Hoy solo [memory]: KODE aún no
+# importa sentence-transformers ni faiss, así que sin este job un salto de
+# versión mayor en el lock pasaría la CI sin que nada los cargara (condición
+# de AST-37 para subir sentence-transformers a 6).
+#
+# Solo corre cuando cambian las dependencias: el extra arrastra torch con sus
+# librerías CUDA (varios GB) y no tiene sentido descargarlo en cada push.
+on:
+  push:
+    paths:
+      - uv.lock
+      - pyproject.toml
+      - scripts/smoke_extra_memory.py
+      - .github/workflows/extras-smoke.yml
+  pull_request:
+    paths:
+      - uv.lock
+      - pyproject.toml
+      - scripts/smoke_extra_memory.py
+      - .github/workflows/extras-smoke.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  memory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          # Misma versión fija que el job `audit` de ci.yml.
+          version: "0.13.13"
+      - name: Install [memory] from uv.lock
+        # --locked: las versiones exactas del lock, no las últimas de PyPI.
+        # 3.11 = suelo de requires-python, igual que `validate`.
+        run: uv sync --locked --extra memory --no-dev --python 3.11
+      - name: Smoke (encode + faiss, sin red)
+        run: uv run --no-sync python scripts/smoke_extra_memory.py
