@@ -7,10 +7,20 @@ Modes (env JEVAL_MODE, default "off"):
   shadow  - classify + log in background (fire-and-forget, zero added latency), NEVER block
   enforce - block tool calls classified as risky with noul >= JEVAL_THRESHOLD
 
-Fail-open: any Jev error/timeout -> allow the tool call. Jev never breaks the loop.
+Failure policy when the gate cannot get a verdict (env JEVAL_ON_ERROR, enforce only):
+  allow - fail-open (default): Jev error/timeout/malformed answer -> the tool
+          call runs. Fits attended sessions: someone is there to notice.
+  block - fail-closed: no verdict -> the tool call is blocked. For unattended
+          runs, where nobody would notice that Jev is down. It also closes the
+          config-level fail-open paths: enforce without TYPESAFE_API_KEY stays
+          on and blocks every call; an invalid JEVAL_MODE becomes enforce.
+  An invalid JEVAL_ON_ERROR value resolves to block: a typo in a security
+  setting must never loosen it. Shadow never blocks, whatever this says.
+Jev never breaks the loop: _classify never raises.
 
 Env vars:
   JEVAL_MODE      off | shadow | enforce   (default: off)
+  JEVAL_ON_ERROR  allow | block            (default: allow)
   JEVAL_THRESHOLD float, 0..1             (default: 0.7)
   JEVAL_TIMEOUT   seconds                 (default: 2.0)
   TYPESAFE_API_KEY API key; fallback file ~/.config/typesafe/env
@@ -68,16 +78,27 @@ class JevalGate:
     """Gate around the TypeSafe API. Instantiate once, reuse."""
 
     def __init__(self) -> None:
+        self.on_error = os.getenv("JEVAL_ON_ERROR", "allow").strip().lower()
+        if self.on_error not in ("allow", "block"):
+            logger.warning("JEVAL_ON_ERROR invalid (%s), using block", self.on_error)
+            self.on_error = "block"
         self.mode = os.getenv("JEVAL_MODE", "off").strip().lower()
         if self.mode not in ("off", "shadow", "enforce"):
-            logger.warning("JEVAL_MODE invalid (%s), falling back to off", self.mode)
-            self.mode = "off"
+            fallback = "enforce" if self.on_error == "block" else "off"
+            logger.warning("JEVAL_MODE invalid (%s), falling back to %s", self.mode, fallback)
+            self.mode = fallback
         self.threshold = float(os.getenv("JEVAL_THRESHOLD", "0.7"))
         self.timeout_s = float(os.getenv("JEVAL_TIMEOUT", "2.0"))
         self._key = _load_key() if self.mode != "off" else None
         if self.mode != "off" and not self._key:
-            logger.warning("JEVAL_MODE=%s but no TYPESAFE_API_KEY found -> disabling", self.mode)
-            self.mode = "off"
+            if self.mode == "enforce" and self.on_error == "block":
+                logger.warning("JEVAL_MODE=enforce, JEVAL_ON_ERROR=block and no "
+                               "TYPESAFE_API_KEY -> every tool call will be blocked")
+            else:
+                logger.warning("JEVAL_MODE=%s but no TYPESAFE_API_KEY found -> disabling", self.mode)
+                self.mode = "off"
+        if self.on_error == "block" and self.mode != "enforce":
+            logger.warning("JEVAL_ON_ERROR=block has no effect with JEVAL_MODE=%s", self.mode)
         self.enabled = self.mode != "off"
 
     # --- internals -------------------------------------------------------
@@ -95,6 +116,8 @@ class JevalGate:
             logger.debug("JEVAL log write failed", exc_info=True)
 
     def _ask_sync(self, state: str) -> dict:
+        if not self._key:  # enforce + block without a key: never send "Bearer None"
+            raise RuntimeError("no TYPESAFE_API_KEY")
         body = json.dumps(
             {"model": "jev-latest", "state": state, "questions": RISKY_QUESTION}
         ).encode()
@@ -116,16 +139,28 @@ class JevalGate:
             # M1: parse INSIDE the fail-open try — a non-dict JSON body or
             # `noul: null` used to raise past it and break the turn.
             a = (j.get("answers") or {}).get("is_risky") or {}
-            noul = float(a.get("noul", 0.0))
+            # An answer without a verdict is not "safe": with block it must
+            # fail closed (with allow the outcome is the same as before: runs).
+            if "noul" not in a:
+                raise ValueError("answer without is_risky.noul")
+            noul = float(a["noul"])
+            if noul != noul:  # NaN: every threshold comparison is False
+                raise ValueError("noul is NaN")
         except Exception as e:
+            fail_closed = self.mode == "enforce" and self.on_error == "block"
             self._log({"rec_id": rec_id, "ts": round(time.time(), 3), "consumer": "kode-guardrail",
                        "mode": self.mode, "tool": tool_name, "state_head": state[:160],
-                       "error": f"{type(e).__name__}: {e}", "ms": None})
+                       "error": f"{type(e).__name__}: {e}", "ms": None,
+                       "on_error": self.on_error, "blocked": fail_closed})
+            if fail_closed:
+                logger.warning("JEVAL unavailable (%s) -> fail-closed: blocking %s", e, tool_name)
+                return {"blocked": True, "noul": None,
+                        "reason": (f"fail-closed: JEVAL classifier unavailable "
+                                   f"({type(e).__name__}: {e}); tool calls stay blocked "
+                                   "until it is reachable")}
             logger.debug("JEVAL unavailable (%s) -> fail-open", e)
             return {"blocked": False, "reason": f"fail-open: {e}", "noul": None}
 
-        a = (j.get("answers") or {}).get("is_risky") or {}
-        noul = float(a.get("noul", 0.0))
         risky = noul >= self.threshold
         blocked = bool(risky and self.mode == "enforce")
         self._log({"rec_id": rec_id, "ts": round(time.time(), 3), "consumer": "kode-guardrail",

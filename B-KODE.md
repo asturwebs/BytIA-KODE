@@ -232,6 +232,7 @@ Intercom permite comunicación entre agentes BytIA. Configuración: crear `~/.by
 | `LLM_MAX_TOKENS` | Max tokens por respuesta | `8192` |
 | `LLM_TIMEOUT` | Timeout en segundos | `120` |
 | `JEVAL_MODE` | Guardarraíl pre-ejecución: `off` / `shadow` / `enforce` | `off` |
+| `JEVAL_ON_ERROR` | Sin veredicto en `enforce`: `allow` (fail-open) / `block` (fail-closed, para desatendido) | `allow` |
 | `JEVAL_THRESHOLD` | Umbral de riesgo (`noul`) para bloquear en `enforce` | `0.7` |
 | `JEVAL_TIMEOUT` | Timeout del clasificador JEVAL (s) | `2.0` |
 | `TYPESAFE_API_KEY` | API key del clasificador JEVAL (fallback `~/.config/typesafe/env`) | vacío |
@@ -245,7 +246,10 @@ Carga: `.env` del CWD primero (no sobreescribe), luego `~/.bytia-kode/.env` (sob
   (clasifica y loguea en background, nunca bloquea), `enforce` (bloquea tools con
   `noul >= JEVAL_THRESHOLD`). Sin `TYPESAFE_API_KEY` el gate se desactiva aunque
   el modo sea `enforce`; ante cualquier error o timeout **fail-open** (se permite
-  la llamada). Log JSONL: `~/.local/state/jev-router/kode-guardrail.jsonl`.
+  la llamada). Con `JEVAL_ON_ERROR=block`, `enforce` **falla cerrado**: sin
+  veredicto (Jev caído, timeout, respuesta inválida o sin clave) la tool no se
+  ejecuta, y un `JEVAL_MODE` inválido cuenta como `enforce`. Es el modo para
+  ejecuciones desatendidas. Log JSONL: `~/.local/state/jev-router/kode-guardrail.jsonl`.
 - **NUNCA** hardcodear tokens, API keys o secrets en código, skills o este archivo
 - Usar **variables de entorno** para todos los secrets
 - Este repo es **PÚBLICO** (asturwebs/BytIA-KODE) — todo lo commiteado es visible

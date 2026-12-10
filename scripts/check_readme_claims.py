@@ -841,6 +841,7 @@ def check_constants(report: Report, text: str) -> None:
     # JEVAL: defaults off / 0.7 / 2.0 + env TYPESAFE_API_KEY + log path citado
     jeval = [
         ("modo default `off`", '"JEVAL_MODE", "off"' in guardrail_src),
+        ("on_error default `allow`", '"JEVAL_ON_ERROR", "allow"' in guardrail_src),
         ("threshold default `0.7`", '"JEVAL_THRESHOLD", "0.7"' in guardrail_src),
         ("timeout default `2.0` s", '"JEVAL_TIMEOUT", "2.0"' in guardrail_src),
         ("requiere TYPESAFE_API_KEY", "TYPESAFE_API_KEY" in guardrail_src),
@@ -851,7 +852,7 @@ def check_constants(report: Report, text: str) -> None:
         for b in bad:
             report.fail("consts", f"claim JEVAL sin respaldo en guardrail.py: {b}")
     else:
-        report.ok("consts", "JEVAL off/0.7/2.0 + TYPESAFE_API_KEY + log kode-guardrail.jsonl = guardrail.py")
+        report.ok("consts", "JEVAL off/allow/0.7/2.0 + TYPESAFE_API_KEY + log kode-guardrail.jsonl = guardrail.py")
 
     # Circuit breaker: recuperación a los 60 s
     m = re.search(r"se recupera a los (\d+) s", text)

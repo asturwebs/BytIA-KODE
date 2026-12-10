@@ -123,6 +123,116 @@ class TestFailOpenOnMalformedResponse:
         assert "fail-open" in res["reason"]
 
 
+class TestFailClosed:
+    """JEVAL_ON_ERROR=block: in enforce, no verdict means no tool call.
+
+    Origin (2026-12-10): in enforce, a Jev outage let every call through
+    (fail-open). Fine with the operator watching; not for unattended runs.
+    """
+
+    def _block_gate(self, mode, monkeypatch, key="test-key"):
+        monkeypatch.setenv("JEVAL_MODE", mode)
+        monkeypatch.setenv("JEVAL_ON_ERROR", "block")
+        monkeypatch.setattr(guardrail, "_load_key", lambda: key)
+        return guardrail.JevalGate()
+
+    def test_default_is_allow(self, monkeypatch):
+        g = _gate("enforce", monkeypatch)
+        assert g.on_error == "allow"
+
+    def test_invalid_value_resolves_to_block(self, monkeypatch):
+        monkeypatch.setenv("JEVAL_ON_ERROR", "alow")
+        g = _gate("enforce", monkeypatch)
+        assert g.on_error == "block"
+
+    @pytest.mark.asyncio
+    async def test_timeout_blocks(self, monkeypatch):
+        g = self._block_gate("enforce", monkeypatch)
+        with patch.object(g, "_ask_sync", side_effect=TimeoutError("jev down")):
+            res = await g.check("bash", {"command": "ls"})
+        assert res["blocked"] is True
+        assert "fail-closed" in res["reason"] and "TimeoutError" in res["reason"]
+
+    @pytest.mark.asyncio
+    async def test_malformed_answer_blocks(self, monkeypatch):
+        g = self._block_gate("enforce", monkeypatch)
+        with patch.object(g, "_ask_sync", return_value=None):
+            res = await g.check("bash", {"command": "ls"})
+        assert res["blocked"] is True
+
+    @pytest.mark.asyncio
+    async def test_answer_without_noul_blocks(self, monkeypatch):
+        g = self._block_gate("enforce", monkeypatch)
+        with patch.object(g, "_ask_sync", return_value={"answers": {}}):
+            res = await g.check("bash", {"command": "ls"})
+        assert res["blocked"] is True
+
+    @pytest.mark.asyncio
+    async def test_nan_noul_blocks(self, monkeypatch):
+        g = self._block_gate("enforce", monkeypatch)
+        with patch.object(g, "_ask_sync", return_value=_jev_answer(float("nan"))):
+            res = await g.check("bash", {"command": "rm -rf ~"})
+        assert res["blocked"] is True
+
+    @pytest.mark.asyncio
+    async def test_answer_without_noul_with_allow_runs_as_before(self, monkeypatch):
+        g = _gate("enforce", monkeypatch)
+        with patch.object(g, "_ask_sync", return_value={"answers": {}}):
+            res = await g.check("bash", {"command": "ls"})
+        assert res["blocked"] is False and "fail-open" in res["reason"]
+
+    @pytest.mark.asyncio
+    async def test_verdict_still_decides_when_jev_answers(self, monkeypatch):
+        g = self._block_gate("enforce", monkeypatch)
+        with patch.object(g, "_ask_sync", return_value=_jev_answer(0.1)):
+            res = await g.check("grep", {"pattern": "foo"})
+        assert res["blocked"] is False
+
+    @pytest.mark.asyncio
+    async def test_shadow_never_blocks_even_with_block(self, monkeypatch):
+        g = self._block_gate("shadow", monkeypatch)
+        with patch.object(g, "_ask_sync", side_effect=TimeoutError("jev down")):
+            v = await g._classify("bash", "state", "rec_fc1")
+        assert v["blocked"] is False
+
+    @pytest.mark.asyncio
+    async def test_no_key_keeps_enforce_and_blocks_without_network(self, monkeypatch):
+        g = self._block_gate("enforce", monkeypatch, key=None)
+        assert g.enabled is True and g.mode == "enforce"
+        with patch("urllib.request.urlopen", side_effect=AssertionError("no network")) as net:
+            res = await g.check("bash", {"command": "ls"})
+        net.assert_not_called()
+        assert res["blocked"] is True
+        assert "no TYPESAFE_API_KEY" in res["reason"]
+
+    def test_no_key_with_allow_still_disables(self, monkeypatch):
+        monkeypatch.setattr(guardrail, "_load_key", lambda: None)
+        monkeypatch.setenv("JEVAL_MODE", "enforce")
+        assert guardrail.JevalGate().enabled is False
+
+    def test_no_key_in_shadow_with_block_disables(self, monkeypatch):
+        g = self._block_gate("shadow", monkeypatch, key=None)
+        assert g.enabled is False
+
+    def test_invalid_mode_with_block_becomes_enforce(self, monkeypatch):
+        g = self._block_gate("enforced", monkeypatch)
+        assert g.mode == "enforce" and g.enabled is True
+
+    def test_invalid_mode_with_allow_stays_off(self, monkeypatch):
+        g = _gate("enforced", monkeypatch)
+        assert g.mode == "off" and g.enabled is False
+
+    @pytest.mark.asyncio
+    async def test_fail_closed_is_logged(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(guardrail, "STATE_DIR", tmp_path / "state")
+        g = self._block_gate("enforce", monkeypatch)
+        with patch.object(g, "_ask_sync", side_effect=TimeoutError("jev down")):
+            await g.check("bash", {"command": "ls"})
+        rec = json.loads((tmp_path / "state" / "kode-guardrail.jsonl").read_text().splitlines()[-1])
+        assert rec["blocked"] is True and rec["on_error"] == "block"
+        assert rec["error"].startswith("TimeoutError")
+
+
 class TestShadowTaskKeepalive:
     """M2: shadow tasks are held by a module-level strong-ref set — without
     it the GC can cancel a task before its JSONL verdict lands."""
@@ -187,6 +297,21 @@ class TestAgentIntegration:
         assert agent.tools.execute.await_count == 0
         assert any(
             m.role == "tool" and "[blocked] JEVAL" in str(m.content)
+            for m in agent.messages
+        )
+
+    @pytest.mark.asyncio
+    async def test_enforce_block_jev_down_tool_not_executed(self, monkeypatch, tmp_path):
+        agent = self._agent(tmp_path)
+        monkeypatch.setenv("JEVAL_ON_ERROR", "block")
+        g = _gate("enforce", monkeypatch)
+        monkeypatch.setattr(guardrail, "_gate", g)
+        agent.tools.execute = AsyncMock(return_value=ToolResult(output="hi"))
+        with patch.object(g, "_ask_sync", side_effect=TimeoutError("jev down")):
+            await agent._handle_tool_calls([_tool_call()])
+        assert agent.tools.execute.await_count == 0
+        assert any(
+            m.role == "tool" and "[blocked] JEVAL: fail-closed" in str(m.content)
             for m in agent.messages
         )
 

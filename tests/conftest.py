@@ -23,6 +23,7 @@ def _jeval_hermetic(monkeypatch, tmp_path):
     monkeypatch.setattr(guardrail, "STATE_DIR", tmp_path / "jev-router")
     monkeypatch.setattr(guardrail, "_gate", None)
     monkeypatch.setenv("JEVAL_MODE", "off")
+    monkeypatch.delenv("JEVAL_ON_ERROR", raising=False)
 
 
 @pytest.fixture(autouse=True)

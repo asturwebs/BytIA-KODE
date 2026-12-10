@@ -197,7 +197,7 @@ Modelo de seguridad con defense-in-depth:
 | `shadow` | Clasifica y loguea en background (*fire-and-forget*, cero latencia añadida) — **nunca bloquea** |
 | `enforce` | Bloquea las tools clasificadas como de riesgo con `noul >= JEVAL_THRESHOLD` |
 
-Por defecto `off`; requiere `TYPESAFE_API_KEY` (sin clave, el gate se desactiva aunque `JEVAL_MODE=enforce`); fail-open ante error del clasificador. Otras variables: `JEVAL_THRESHOLD` (`0..1`, default `0.7`), `JEVAL_TIMEOUT` (default `2.0` s). Log de decisiones: `~/.local/state/jev-router/kode-guardrail.jsonl`.
+Por defecto `off`; requiere `TYPESAFE_API_KEY` (sin clave, el gate se desactiva aunque `JEVAL_MODE=enforce`); fail-open ante error del clasificador. Para ejecuciones desatendidas, `JEVAL_ON_ERROR=block` (default `allow`) hace que `enforce` falle cerrado: sin veredicto (Jev caído, timeout, respuesta sin `noul` válido o sin clave) la tool no se ejecuta; un valor inválido cuenta como `block`. Otras variables: `JEVAL_THRESHOLD` (`0..1`, default `0.7`), `JEVAL_TIMEOUT` (default `2.0` s). Log de decisiones: `~/.local/state/jev-router/kode-guardrail.jsonl`.
 
 ### Limitaciones conocidas
 
