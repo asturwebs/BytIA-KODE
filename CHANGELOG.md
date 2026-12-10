@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Security — dependencias (2026-12-10)
+
+- **`uv.lock` sin vulnerabilidades conocidas** (antes, 31 alertas de Dependabot y 32 avisos de `uv audit`). `msgpack` 1.2.2 → 1.2.4 (GHSA-j586-36cw-2gc2, alta: fuga de memoria en la extensión C cuando falla `strict_map_key`). Solo llega con `textual-dev`, así que afecta al entorno de desarrollo, no al paquete instalado desde PyPI. `filelock` 4.2.4 → 4.4.2 (30 avisos, 5 medios y 25 bajos). Llega por `huggingface-hub` y `torch`, solo con el extra `[memory]`. El resto del lock no cambia.
+- **La CI audita el lock en cada push** (job `audit`: `uv audit --locked` contra OSV, extras y grupos incluidos). Un aviso con arreglo disponible, o un lock desfasado respecto a `pyproject.toml`, pone la CI en rojo. Antes las alertas solo avisaban, y el PR de seguridad de msgpack (#13) llevaba abierto desde el 2026-11-02. Excepción documentada: PYSEC-2026-2447 (`diskcache`, sin versión corregida), que solo entra con `llama-cpp-python` del extra `[local]`; KODE no importa `llama_cpp`. `--ignore-until-fixed` la retira sola en cuanto haya arreglo. uv va fijado a 0.13.13 en ese job porque `uv audit` es experimental.
+- **Dependabot vigila `uv.lock`**: el ecosistema pasa de `pip`, que solo tocaba los rangos de `pyproject.toml`, a `uv`. Las versiones menores y los parches llegan en un PR semanal agrupado.
+
+### Security — guardarraíl JEVAL
+
+- **`JEVAL_ON_ERROR=block`: `enforce` puede fallar cerrado** para las ejecuciones desatendidas. Hasta ahora, si Jev no respondía (caída, timeout o respuesta inválida), la llamada a la tool se ejecutaba: valía con el operador delante, pero no cuando no hay nadie para notar la caída. Con `block`, sin veredicto la tool no se ejecuta y el modelo recibe `[blocked] JEVAL: fail-closed …`. También se cierran los fallos de configuración que dejaban pasar: sin `TYPESAFE_API_KEY`, `enforce` sigue activo y bloquea todo (sin enviar la petición), y un `JEVAL_MODE` inválido cuenta como `enforce`. Un valor inválido de `JEVAL_ON_ERROR` cuenta como `block`. El valor por defecto sigue siendo `allow`: sin la variable, nada cambia. `shadow` sigue sin bloquear nunca. El log JSONL registra `on_error` y `blocked` también en los errores.
+- **Una respuesta de Jev sin veredicto ya no cuenta como «segura».** Si faltaba `is_risky.noul`, se tomaba `0.0`, y con `noul = NaN` ninguna comparación con el umbral bloqueaba. Ahora las dos cosas son respuesta inválida: con `block` se bloquea la llamada; con `allow` se ejecuta como antes, pero el log lo registra como error en vez de como veredicto.
+- Tests: `TestFailClosed` (15) y la integración con el agente (Jev caído en `enforce` + `block` → la tool no se ejecuta). Con el `guardrail.py` anterior fallan 11 de los 16; los otros 5 comprueban que lo de siempre no cambia.
+
 ### Fixed — identidad del motor
 
 - **El system prompt declara el motor real de la sesión** (hallazgo en `tui_fa3215e8`, 2026-12-09). `_apply_template_vars` leía `providers._primary` y solo sustituía placeholders dentro de `runtime_profile` —que el runtime no tiene—, así que una sesión pinneada en Unsloth no sabía qué modelo la ejecutaba y lo deducía de `.env` y del log del router (conclusión errónea: `gpt-oss-20b`). Ahora usa el provider activo (`pinned`), sustituye los `{{…}}` de todo el payload y `runtime.default.yaml` v1.0.1 publica `engine_id`, `environment`, `engine_family` y `endpoint` reales.
