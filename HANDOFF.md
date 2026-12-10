@@ -80,6 +80,7 @@ Agente CLI propio (Python 3.11+ / Textual): agente + skills + terminal.
 4. Medir el rendimiento real de la TUI (500 mensajes, 2.000 deltas) y fijar un umbral, no solo el tope teórico de 500k.
 5. `msg_count`: sin lector y sin reset en `/new`, `/reset` y `/clear`.
 6. Probar el `content=""` en el payload al provider (turno solo-razonamiento seguido de otro mensaje: ¿400?).
+7. **Decisión del Socio — JEVAL con Jev caído.** En `enforce`, si Jev no responde el guardarraíl deja pasar (`src/bytia_kode/guardrail.py:124-125`, fail-open). Con el Socio delante es aceptable; si KODE pasa a correr desatendido (Paperclip), valorar parar el tool call hasta que lo revise una persona, o un modo propio para desatendido. Origen: regla 4 de `agent-security-hardening` 1.1, a partir del post de Anthropic sobre equipos de agentes (claude.dev, 9-nov-2026).
 - **Pendiente**: el botón "Escuchar" no se recrea en el historial recargado (deliberado, para no duplicar audio).
 - **Reproducir la CI en local**: kit en `~/Work/kode-t18-binarios-20261209/ci-u2604/` (Dockerfile + `LEEME.md`).
 - **Sin soporte, documentado**: agente como root, `/usr/bin` escribible por grupo (falla cerrada), NixOS/Guix/`/bin` no fusionado, multicall por enlace simbólico.
