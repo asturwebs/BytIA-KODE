@@ -19,9 +19,19 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      # Tope deliberado del extra [mcp] (mcp>=1.28.1,<2): el cliente MCP es
+      # WIP y mcp 2+ no está cubierto por la suite. Decisión del 2026-10-26
+      # (PR #11). Quitar cuando el cliente MCP deje de ser WIP.
+      - dependency-name: "mcp"
+        update-types: ["version-update:semver-major"]
+      # python-telegram-bot 22.8 exige httpx<0.29. Para subir httpx a 0.29,
+      # el resolvedor BAJABA ptb a 22.1 (2025-05, httpx~=0.27): PR #14 del
+      # 2026-12-10. Quitar cuando una ptb publicada admita httpx 0.29.
+      - dependency-name: "httpx"
+        versions: [">=0.29"]
     labels:
       - "dependencies"
-      - "security"
 
   # GitHub Actions de .github/workflows/.
   - package-ecosystem: "github-actions"
