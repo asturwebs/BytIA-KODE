@@ -883,6 +883,32 @@ class BashTool(Tool):
         """
         base = Path(argv[0]).name
 
+        # Higiene de procesos (2026-12-16): prohibido terminar por patrón/nombre.
+        # pkill/killall y kill con opciones/patrón/sustitución se rechazan; kill
+        # con PIDs numéricos exactos se permite (el agente debe verificar identidad;
+        # para procesos propios, agent-proc stop). El 0 no es un PID: señala a todo
+        # el grupo de procesos, KODE incluido (el hijo comparte su grupo); el 1 es init.
+        if base in {"pkill", "killall"}:
+            return ToolResult(
+                output=(
+                    "Security policy: terminación por patrón/nombre prohibida "
+                    f"('{base}'). Usa agent-proc stop NAME o kill <PID> exacto "
+                    "tras verificar identidad (boot_id/starttime/uid/exe)."
+                ),
+                error=True,
+            )
+        if base == "kill":
+            args = argv[1:]
+            if not args or any(not (a.isascii() and a.isdigit() and int(a) > 1) for a in args):
+                return ToolResult(
+                    output=(
+                        "Security policy: kill con opciones/patrón o PID 0/1 prohibido. "
+                        "Usa agent-proc stop NAME o kill <PID> numérico exacto "
+                        "tras verificar identidad."
+                    ),
+                    error=True,
+                )
+
         if base in _INTERPRETER_BINARIES:
             for arg in argv[1:]:
                 if arg.startswith(("-c", "-m")):

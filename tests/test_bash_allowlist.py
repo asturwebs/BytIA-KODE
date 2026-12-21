@@ -654,3 +654,28 @@ class TestBashTimeoutKillsChild:
         assert events == [
             "spawn", "report:alive", "communicate", "kill", "wait", "report:dead",
         ], "child must be killed+reaped before on_subprocess(None) and the result"
+
+
+class TestProcessHygiene:
+    """Higiene de procesos (2026-12-16): nunca terminar por patrón/nombre."""
+
+    @pytest.mark.parametrize("argv", [
+        ["pkill", "python3"],
+        ["pkill", "-f", "python3 -"],
+        ["killall", "sleep"],
+        ["kill", "-9", "1234"],
+        ["kill", "$(pgrep foo)"],
+        ["kill"],
+        ["kill", "0"],
+        ["kill", "00"],
+        ["kill", "1"],
+        ["kill", "12345", "0"],
+        ["/usr/bin/kill", "0"],
+    ])
+    def test_generic_kill_rejected(self, argv):
+        r = BashTool._validate_argv_safety(argv)
+        assert r is not None and r.error
+        assert "prohibida" in r.output or "prohibido" in r.output
+
+    def test_exact_numeric_kill_allowed(self):
+        assert BashTool._validate_argv_safety(["kill", "12345"]) is None
