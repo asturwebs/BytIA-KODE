@@ -16,6 +16,7 @@ def manager():
     cfg.fallback_model = "fallback-model"
     cfg.local_url = "http://local:11434/v1"
     cfg.local_model = "local-model"
+    cfg.strata_url = ""
     return ProviderManager(cfg)
 
 

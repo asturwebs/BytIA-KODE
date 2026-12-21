@@ -60,7 +60,7 @@ La TUI pide lo mínimo: el `.env` con tu provider (ver [Instalación](#instalaci
 
 ## Características
 
-- **Multi-provider con failover automático** — cadena local-first (**Unsloth Studio → Ollama → nube (z.ai → DeepSeek)**; el router llama.cpp `:8080` es **bajo demanda**, fuera del walk) con circuit breaker (CLOSED → OPEN → HALF_OPEN): si el primario cae, el agente cambia solo y se recupera a los 60 s. Pin manual: F1 auto · F3 cicla · F4–F8 providers.
+- **Multi-provider con failover automático** — cadena configurable con `PROVIDER_CHAIN` (por defecto **Unsloth Studio → Ollama → nube (z.ai → DeepSeek)**), distinta para el bot si se quiere (`TELEGRAM_PROVIDER_CHAIN`); el router llama.cpp `:8080` es **bajo demanda**, fuera del walk; con circuit breaker (CLOSED → OPEN → HALF_OPEN): si el primario cae, el agente cambia solo y se recupera a los 60 s. Pin manual: F1 auto · F3 cicla · F4–F8 y F11 providers.
 - **Verificación real (`/verify`)** — corre la suite en tu árbol de trabajo y la compara con un baseline del HEAD en un worktree desechable: solo cuentan los fallos **nuevos**. La forma práctica de comprobar que un cambio no rompió nada.
 - **Orquestación multi-agente (`/escalate`, experimental)** — instancias frescas coordinadas por un ledger en disco, verificación real y entrega por `patch.diff` sobre un worktree desechable. Promoción congelada; ver [docs/ESCALATION.md](https://github.com/asturwebs/BytIA-KODE/blob/main/docs/ESCALATION.md).
 - **Sesiones persistentes** — todo se guarda en SQLite WAL (`~/.bytia-kode/sessions.db`), compartido entre TUI y Telegram: empieza un chat en una interfaz y résumelo en la otra. Auto-save O(1) por mensaje.
@@ -92,6 +92,12 @@ En desarrollo: `uv run bytia-kode` y `uv run python -m bytia_kode --bot`.
 | `FALLBACK_MODEL` | Modelo fallback | `glm-5-turbo` |
 | `LOCAL_BASE_URL` | Endpoint local (Ollama) | `http://localhost:11434/v1` |
 | `LOCAL_MODEL` | Modelo local | `gemma4:26b` |
+| `PROVIDER_CHAIN` | Orden de failover: `strata`, `unsloth`, `local`, `fallback`, `deepseek` | `unsloth,local,fallback,deepseek` |
+| `TELEGRAM_PROVIDER_CHAIN` | Orden de failover solo para el bot | el de `PROVIDER_CHAIN` |
+| `STRATA_BASE_URL` / `STRATA_MODEL` | Motor local Strata; sin URL, el slot no existe | vacío / `auto` |
+| `STRATA_MAX_CONTEXT`, `FALLBACK_MAX_CONTEXT` | Ventana del slot en tokens (`0` = por defecto) | `0` |
+| `<SLOT>_EXTRA_BODY` | JSON que se añade a la petición (p. ej. `{"reasoning_effort": "high"}`) | vacío |
+| `LOCAL_COLD_TIMEOUT` | Segundos de espera al primer token de un motor local (carga en frío) | `150` |
 | `TELEGRAM_BOT_TOKEN` | Token del bot | vacío |
 | `DATA_DIR` | Directorio persistente | `~/.bytia-kode` |
 | `LOG_LEVEL` | Nivel de logging (`DEBUG`, `INFO`, `WARNING`, `ERROR`) | `INFO` |
@@ -350,8 +356,8 @@ Bot de Telegram activo · token 123456789:AAF…x7Q · usuarios permitidos: 2 ·
 | `Ctrl+Shift+C` | Copiar respuesta completa del agente |
 | `F1` | Modo AUTO (failover por la cadena completa) |
 | `F2` | Cambiar tema cíclicamente |
-| `F3` | Cambiar provider (primary/fallback/local) |
-| `F4`–`F8` | Pin manual: Studio / Ollama / Z.ai / DeepSeek / Router |
+| `F3` | Cambiar provider (cicla por los configurados) |
+| `F4`–`F8`, `F11` | Pin manual: Studio / Ollama / Z.ai / DeepSeek / Router, y Strata |
 | `↑` / `↓` | Historial de entrada |
 | `Enter` | Enviar prompt |
 

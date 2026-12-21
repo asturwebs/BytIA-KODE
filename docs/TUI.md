@@ -201,7 +201,8 @@ Navegación: `↑`/`↓` para mover, `Enter` para seleccionar, `Escape` para cer
 | `Escape` | Para generación actual |
 | `Ctrl+K` | Cancelación nuclear + kill subprocess |
 | `F2` | Cambiar tema cíclicamente |
-| `F3` | Cambiar provider (primary/fallback/local) |
+| `F3` | Cambiar provider (cicla por los configurados) |
+| `F11` | Pin manual de Strata |
 | `↑` / `↓` | Historial de entrada |
 | `Enter` | Enviar prompt |
 

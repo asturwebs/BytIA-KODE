@@ -32,6 +32,10 @@ def _mask_token(token: str) -> str:
 class TelegramBot:
     def __init__(self, config: AppConfig):
         self.config = config
+        # Cadena propia del bot (TELEGRAM_PROVIDER_CHAIN); sin ella, la general.
+        bot_chain = config.telegram.provider_chain
+        if isinstance(bot_chain, list) and bot_chain:
+            config.provider.chain = bot_chain
         self.session_store = SessionStore(config.data_dir / "sessions.db")
         self._agents: dict[str, Agent] = {}  # chat_id -> Agent
         self._processing: set[str] = set()  # chat_ids currently processing
@@ -228,9 +232,15 @@ class TelegramBot:
         if not self._is_allowed(update.effective_user.id):
             await self._deny(update)
             return
+        agent = self._get_agent(str(update.effective_user.id))
+        name, client = agent._active_provider()
+        if not agent._used_provider and not agent.providers.pinned:
+            # Aún no ha contestado nadie: se informa del que abriría el turno.
+            client, name = agent.providers.get_healthy()
         await update.message.reply_text(
-            f"Provider: {self.config.provider.base_url}\n"
-            f"Model: {self.config.provider.model}"
+            f"Provider: {name} ({client.base_url})\n"
+            f"Model: {client.model}\n"
+            f"Chain: {' → '.join(agent.providers.chain)}"
         )
 
     async def _sessions(self, update: Update, context: ContextTypes.DEFAULT_TYPE):

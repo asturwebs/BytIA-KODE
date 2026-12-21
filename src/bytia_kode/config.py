@@ -35,6 +35,11 @@ def _env_bool(key: str, default: bool = False) -> bool:
     return raw in {"1", "true", "yes", "on"}
 
 
+def _env_chain(key: str) -> list[str]:
+    """Comma-separated provider slots, in failover order. Empty = not set."""
+    return [name.strip().lower() for name in _env(key).split(",") if name.strip()]
+
+
 def _get_vendor_skills_path() -> Path | None:
     """Get the path to vendored skills in the package."""
     package_dir = Path(__file__).parent
@@ -90,6 +95,27 @@ class ProviderConfig:
     unsloth_key: str = field(default_factory=lambda: _env("UNSLOTH_API_KEY"))
     unsloth_model: str = field(default_factory=lambda: _env("UNSLOTH_MODEL", "auto"))
 
+    # Strata (local MoE engine). No default URL: the slot only exists if configured.
+    strata_url: str = field(default_factory=lambda: _env("STRATA_BASE_URL"))
+    strata_key: str = field(
+        default_factory=lambda: _env("STRATA_API_KEY", "not-needed")
+    )
+    strata_model: str = field(default_factory=lambda: _env("STRATA_MODEL", "auto"))
+    strata_max_context: int = field(
+        default_factory=lambda: int(_env("STRATA_MAX_CONTEXT", "0"))
+    )
+    fallback_max_context: int = field(
+        default_factory=lambda: int(_env("FALLBACK_MAX_CONTEXT", "0"))
+    )
+
+    # Failover order (slot names). Empty = ProviderManager.DEFAULT_CHAIN.
+    chain: list[str] = field(default_factory=lambda: _env_chain("PROVIDER_CHAIN"))
+    # Seconds to wait for the FIRST chunk of a local engine: it may have to
+    # load the model into VRAM. Cloud slots keep the regular 60 s.
+    local_cold_timeout: float = field(
+        default_factory=lambda: float(_env("LOCAL_COLD_TIMEOUT", "150"))
+    )
+
 
 @dataclass
 class TelegramConfig:
@@ -102,6 +128,10 @@ class TelegramConfig:
     # Override del endpoint del Bot API (p. ej. un servidor local
     # `telegram-bot-api --local`, o un stub en tests). Vacío = api.telegram.org.
     api_base: str = field(default_factory=lambda: _env("TELEGRAM_API_BASE"))
+    # Failover order for the bot only. Empty = same chain as the TUI.
+    provider_chain: list[str] = field(
+        default_factory=lambda: _env_chain("TELEGRAM_PROVIDER_CHAIN")
+    )
 
 
 def _load_yaml_config() -> dict:

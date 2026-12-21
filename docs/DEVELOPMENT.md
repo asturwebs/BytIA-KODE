@@ -316,8 +316,10 @@ B-KODE soporta cualquier endpoint OpenAI-compatible. Los providers se configuran
 | `PROVIDER_BASE_URL` + `PROVIDER_MODEL` | Provider principal (router llama.cpp) |
 | `FALLBACK_BASE_URL` + `FALLBACK_MODEL` | Fallback cloud |
 | `LOCAL_BASE_URL` + `LOCAL_MODEL` | Local (Ollama) |
+| `STRATA_BASE_URL` + `STRATA_MODEL` | Local (Strata) |
+| `PROVIDER_CHAIN` / `TELEGRAM_PROVIDER_CHAIN` | Orden de failover general / del bot |
 
-`F3` en la TUI alterna entre los tres providers.
+`F3` en la TUI alterna entre los providers configurados.
 
 ## BytIA OS (Kernel + Runtime)
 

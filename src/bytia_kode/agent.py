@@ -56,6 +56,7 @@ _PROVIDER_LABELS = {
     "deepseek": "DeepSeek Cloud API",
     "local": "Ollama",
     "unsloth": "Unsloth Studio",
+    "strata": "Strata",
 }
 
 
@@ -298,6 +299,8 @@ class Agent:
         self.messages: list[Message] = []
         self.max_iterations = 50
         self._max_context_tokens = MAX_CONTEXT_TOKENS
+        # True while the limit comes from a slot's *_MAX_CONTEXT setting.
+        self._context_limit_from_slot = False
         self._identity_raw = load_identity()
         self._system_prompt = ""
         self._identity_dirty = True
@@ -368,6 +371,20 @@ class Agent:
         if ctx_size > 0:
             self._max_context_tokens = ctx_size
             self._identity_dirty = True
+
+    def _sync_context_limit(self, provider: str) -> None:
+        """Apply the window configured for the slot that will serve the turn.
+
+        Slots without a configured window keep the current limit (the TUI polls
+        the real one), unless that limit belonged to another slot.
+        """
+        limit = self.providers.get_context_limit(provider)
+        if isinstance(limit, int) and limit > 0:
+            self.update_context_limit(limit)
+            self._context_limit_from_slot = True
+        elif self._context_limit_from_slot:
+            self.update_context_limit(MAX_CONTEXT_TOKENS)
+            self._context_limit_from_slot = False
 
     def _load_bkode(self) -> tuple[Path | None, str]:
         """Walk up from CWD looking for B-KODE.md (like CLAUDE.md, HERMES.md)."""
@@ -776,21 +793,27 @@ class Agent:
         )
         return fallback
 
-    async def _stream_with_timeout(self, stream, timeout: float = 60.0):
+    async def _stream_with_timeout(
+        self, stream, timeout: float = 60.0, first_timeout: float | None = None
+    ):
         """Wrap async iterator with per-chunk timeout.
 
         If no chunk arrives within `timeout` seconds, raises TimeoutError.
+        `first_timeout` applies to the first chunk only: a cold local engine has
+        to load the model before it can answer.
         Prevents silent hangs when provider SSE stream goes zombie.
         """
+        wait = timeout if first_timeout is None else first_timeout
         while True:
             try:
-                chunk = await asyncio.wait_for(stream.__anext__(), timeout=timeout)
+                chunk = await asyncio.wait_for(stream.__anext__(), timeout=wait)
+                wait = timeout
                 yield chunk
             except StopAsyncIteration:
                 break
             except asyncio.TimeoutError:
                 raise TimeoutError(
-                    f"Provider stopped responding for {timeout:.0f}s"
+                    f"Provider stopped responding for {wait:.0f}s"
                 ) from None
 
     async def _handle_tool_calls(self, tool_calls) -> None:
@@ -965,7 +988,10 @@ class Agent:
         self._used_provider = used_provider
         yield ("provider_used", used_provider)
         tool_defs = self.tools.get_tool_defs()
+        self._sync_context_limit(provider)
         await self._manage_context(provider_client)
+        # Slots that already failed in this turn: failover only moves forward.
+        failed_slots: set[str] = set()
 
         # H1: reset once per turn. Clearing inside the loop wiped interrupts
         # pressed while the tools of the previous iteration were executing.
@@ -988,7 +1014,9 @@ class Agent:
                     max_tokens=self.config.llm_max_tokens,
                 )
                 async for chunk_type, data in self._stream_with_timeout(
-                    stream, timeout=60.0
+                    stream,
+                    timeout=60.0,
+                    first_timeout=self.providers.first_chunk_timeout(provider),
                 ):
                     if self._cancel_event.is_set():
                         # Panic button observado mid-stream: se eleva para el
@@ -1029,18 +1057,16 @@ class Agent:
                         )
                     yield ("error", error_message)
                     return
-                remaining = [
-                    n
-                    for n in self.providers._priority_order
-                    if n != provider
-                    and self.providers._circuits.get(n)
-                    and self.providers._circuits[n].is_available
-                ]
-                if remaining:
-                    provider = remaining[0]
+                failed_slots.add(provider)
+                next_slot = self.providers.next_available(failed_slots)
+                if next_slot:
+                    logger.info("Failover: '%s' -> '%s'", provider, next_slot)
+                    provider = next_slot
                     provider_client = self.providers.get(provider)
                     self._used_provider = provider
                     yield ("provider_used", provider)
+                    self._sync_context_limit(provider)
+                    await self._manage_context(provider_client)
                     continue
                 self.messages.append(
                     Message(role="assistant", content=f"[Error: {error_message}]")
