@@ -222,6 +222,12 @@ Intercom permite comunicación entre agentes BytIA. Configuración: crear `~/.by
 | `FALLBACK_MODEL` | Modelo fallback | `glm-5-turbo` |
 | `LOCAL_BASE_URL` | Endpoint local (Ollama) | `http://localhost:11434/v1` |
 | `LOCAL_MODEL` | Modelo local | `gemma4:26b` |
+| `PROVIDER_CHAIN` | Orden de failover: `strata`, `unsloth`, `local`, `fallback`, `deepseek` | `unsloth,local,fallback,deepseek` |
+| `TELEGRAM_PROVIDER_CHAIN` | Orden de failover solo para el bot | el de `PROVIDER_CHAIN` |
+| `STRATA_BASE_URL` / `STRATA_MODEL` | Motor local Strata; sin URL, el slot no existe | vacío / `auto` |
+| `STRATA_MAX_CONTEXT`, `FALLBACK_MAX_CONTEXT` | Ventana del slot en tokens (`0` = por defecto) | `0` |
+| `<SLOT>_EXTRA_BODY` | JSON que se añade a la petición (p. ej. `{"reasoning_effort": "high"}`) | vacío |
+| `LOCAL_COLD_TIMEOUT` | Segundos de espera al primer token de un motor local (carga en frío) | `150` |
 | `TELEGRAM_BOT_TOKEN` | Token del bot | vacío |
 | `TELEGRAM_ALLOWED_USERS` | User IDs permitidos (comma-separated) | vacío |
 | `DATA_DIR` | Directorio persistente | `~/.bytia-kode` |

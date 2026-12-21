@@ -796,6 +796,7 @@ class BytIAKODEApp(App):
         Binding("f6", "select_provider('fallback')", "Z.ai", show=False, priority=True),
         Binding("f7", "select_provider('deepseek')", "DeepSeek", show=False, priority=True),
         Binding("f8", "select_provider('primary')", "Router", show=False, priority=True),
+        Binding("f11", "select_provider('strata')", "Strata", show=False, priority=True),
         Binding("up", "history_up", "History prev", show=False),
         Binding("down", "history_down", "History next", show=False),
         Binding("escape", "interrupt_agent", "Interrupt", show=True, priority=True),
@@ -937,6 +938,9 @@ class BytIAKODEApp(App):
             detected = await self.agent.providers.auto_detect_model()
             if detected:
                 self.query_one(ActivityIndicator)._refresh()
+            for warning in self.agent.providers.startup_warnings:
+                self._add_system_message(f"⚠ {warning}")
+            self.agent.providers.startup_warnings.clear()
             available = self.agent.providers.list_available()
             if available and self.active_provider not in available:
                 # Sync display-only: el reactive sigue al motor efectivo SIN pin
@@ -948,7 +952,7 @@ class BytIAKODEApp(App):
                     self._provider_sync = False
                 self._add_system_message(
                     f"Cadena auto operativa — motor inicial: {self._provider_display_name(available[0])}"
-                    " (F1=Auto · F4 Studio · F5 Ollama · F6 Z.ai · F7 DeepSeek · F8 Router · F3 cicla)"
+                    " (F1=Auto · F4 Studio · F5 Ollama · F6 Z.ai · F7 DeepSeek · F8 Router · F11 Strata · F3 cicla)"
                 )
         except Exception as exc:
             logger.debug("Auto-detect model failed: %s", exc)
@@ -1422,6 +1426,9 @@ class BytIAKODEApp(App):
             table.add_row("Local", self.config.provider.local_url, self.config.provider.local_model or "-")
         if self.config.provider.unsloth_url and self.config.provider.unsloth_key:
             table.add_row("Unsloth", self.config.provider.unsloth_url, self.config.provider.unsloth_model or "-")
+        if self.config.provider.strata_url:
+            table.add_row("Strata", self.config.provider.strata_url, self.config.provider.strata_model or "-")
+        table.caption = "Auto: " + " → ".join(self.agent.providers.chain)
         chat = self.query_one("#chat-area", VerticalScroll)
         chat.mount(Static(table))
         chat.scroll_end(animate=False)
@@ -1560,11 +1567,11 @@ class BytIAKODEApp(App):
         self._skill_save_lines = []
 
     def _provider_display_name(self, provider: str) -> str:
-        names = {"primary": "Primary", "fallback": "Fallback", "deepseek": "DeepSeek", "local": "Local", "unsloth": "Unsloth"}
+        names = {"primary": "Primary", "fallback": "Fallback", "deepseek": "DeepSeek", "local": "Local", "unsloth": "Unsloth", "strata": "Strata"}
         return names.get(provider, provider)
 
     def action_select_provider(self, name: str) -> None:
-        """Selección directa de provider (F1 auto · F4-F8 slots).
+        """Selección directa de provider (F1 auto · F4-F8 y F11 slots).
 
         'auto' = sin pin: el walk de failover decide en cada chat (F1 restaura
         el modo auto desde cualquier pin). El resto = pin manual explícito.
@@ -1582,7 +1589,11 @@ class BytIAKODEApp(App):
                 finally:
                     self._provider_sync = False
             self.run_worker(self._auto_detect_model, exclusive=True)
-            self._add_system_message("Modo AUTO — failover Studio → Ollama → nube (router bajo demanda)")
+            chain = " → ".join(self._provider_display_name(n) for n in providers.chain)
+            self._add_system_message(f"Modo AUTO — failover {chain} (router bajo demanda)")
+            return
+        if name not in providers.get_status():
+            self._add_system_message(f"{self._provider_display_name(name)} no está configurado")
             return
         # Slot real: pin manual explícito. Se pina SIEMPRE (aunque el reactive ya
         # valga ese slot — p. ej. volver a pinear tras estar en modo auto).

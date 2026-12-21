@@ -155,7 +155,7 @@ Cada provider tiene un `CircuitBreaker` asociado con 3 estados:
 2. Si el provider falla → `report_failure()` → threshold (3 fallos) → circuit OPEN
 3. Tras 60s → HALF_OPEN → siguiente petición lo prueba → éxito=CLOSED / fallo=OPEN
 4. Si todos los circuits están OPEN → se usa `preferred` como último recurso
-5. Dentro de una petición, si el provider falla → exception handler cambia al siguiente provider disponible → `yield ("provider_used", new_provider)` para notificar al TUI
+5. Dentro de una petición, si el provider falla → exception handler cambia al siguiente provider de la cadena que no haya fallado ya en ese turno → `yield ("provider_used", new_provider)` para notificar al TUI
 
 ### Switching
 

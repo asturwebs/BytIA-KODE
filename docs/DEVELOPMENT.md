@@ -316,8 +316,21 @@ B-KODE soporta cualquier endpoint OpenAI-compatible. Los providers se configuran
 | `PROVIDER_BASE_URL` + `PROVIDER_MODEL` | Provider principal (router llama.cpp) |
 | `FALLBACK_BASE_URL` + `FALLBACK_MODEL` | Fallback cloud |
 | `LOCAL_BASE_URL` + `LOCAL_MODEL` | Local (Ollama) |
+| `STRATA_BASE_URL` + `STRATA_MODEL` | Local (Strata) |
+| `PROVIDER_CHAIN` / `TELEGRAM_PROVIDER_CHAIN` | Orden de failover general / del bot |
 
-`F3` en la TUI alterna entre los tres providers.
+`F3` en la TUI alterna entre los providers configurados.
+
+Ajustes de la cadena y de cada slot:
+
+| Variable | Descripción | Default |
+|----------|-------------|---------|
+| `PROVIDER_CHAIN` | Orden de failover: `strata`, `unsloth`, `local`, `fallback`, `deepseek` | `unsloth,local,fallback,deepseek` |
+| `TELEGRAM_PROVIDER_CHAIN` | Orden de failover solo para el bot | el de `PROVIDER_CHAIN` |
+| `STRATA_BASE_URL` / `STRATA_MODEL` | Motor local Strata; sin URL, el slot no existe | vacío / `auto` |
+| `STRATA_MAX_CONTEXT`, `FALLBACK_MAX_CONTEXT` | Ventana del slot en tokens (`0` = por defecto) | `0` |
+| `<SLOT>_EXTRA_BODY` | JSON que se añade a la petición (p. ej. `{"reasoning_effort": "high"}`) | vacío |
+| `LOCAL_COLD_TIMEOUT` | Segundos de espera al primer token de un motor local (carga en frío) | `150` |
 
 ## BytIA OS (Kernel + Runtime)
 

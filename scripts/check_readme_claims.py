@@ -142,7 +142,7 @@ KEYBINDING_LITERALS = {
     "Ctrl+L": "ctrl+l", "Ctrl+M": "ctrl+m", "Ctrl+T": "ctrl+t",
     "Ctrl+S": "ctrl+s", "Ctrl+D": "ctrl+d", "Ctrl+E": "ctrl+e",
     "Ctrl+X": "ctrl+x", "Ctrl+Shift+C": "ctrl+shift+c",
-    "F1": "f1", "F2": "f2", "F3": "f3",
+    "F1": "f1", "F2": "f2", "F3": "f3", "F11": "f11",
 }
 KEYBINDING_DECLARED = {
     "↑": "binding estándar del Input de Textual (no vive en tui.py)",

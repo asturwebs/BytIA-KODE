@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added — cadenas de failover configurables (2026-12-21)
+
+- **`PROVIDER_CHAIN` y `TELEGRAM_PROVIDER_CHAIN`** fijan el orden de failover, y el bot puede llevar uno distinto. Sin ellas, el orden no cambia. Los motores configurados fuera de la cadena siguen disponibles a mano (F3-F8, F11). Un slot desconocido o sin configurar se ignora con aviso.
+- **Slot `strata`** (`STRATA_BASE_URL`, `STRATA_MODEL`, `STRATA_MAX_CONTEXT`, `STRATA_EXTRA_BODY`), con pin en F11. Solo existe si se configura.
+- **Espera en frío**: el primer token de un motor local tiene 150 s (`LOCAL_COLD_TIMEOUT`); el resto, y la nube, siguen en 60 s.
+- **Aviso al arrancar si el modelo configurado no está en el motor**: en el log y en la TUI.
+- La ventana de contexto sigue al slot que atiende el turno cuando está configurada.
+
+### Fixed — failover
+
+- **Con dos motores caídos, el turno rebotaba entre ellos y no llegaba al resto de la cadena** hasta que saltaban sus circuitos. Ahora cada motor se prueba una vez por turno y el salto siempre avanza.
+- `/model` en Telegram mostraba siempre el router; ahora, el motor en uso y la cadena.
+- Pulsar la tecla de un motor sin configurar avisa en vez de fijarlo.
+- Tests: `tests/test_provider_chain.py`.
+
 ### Security — dependencias (2026-12-10)
 
 - **`uv.lock` sin vulnerabilidades conocidas** (antes, 31 alertas de Dependabot y 32 avisos de `uv audit`). `msgpack` 1.2.2 → 1.2.4 (GHSA-j586-36cw-2gc2, alta: fuga de memoria en la extensión C cuando falla `strict_map_key`). Solo llega con `textual-dev`, así que afecta al entorno de desarrollo, no al paquete instalado desde PyPI. `filelock` 4.2.4 → 4.4.2 (30 avisos, 5 medios y 25 bajos). Llega por `huggingface-hub` y `torch`, solo con el extra `[memory]`. El resto del lock no cambia.
