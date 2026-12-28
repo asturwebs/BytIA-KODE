@@ -17,6 +17,10 @@
 - Pulsar la tecla de un motor sin configurar avisa en vez de fijarlo.
 - Tests: `tests/test_provider_chain.py`.
 
+### Security — dependencias (2026-12-28)
+
+- **Tres vulnerabilidades corregidas en `uv.lock`**: docutils 0.22.4 → 0.23.2 (GHSA-c3cf-rq9c-2hg9 y GHSA-v94f-35v7-v735) y transformers 5.17.0 → 5.25.0 (GHSA-p9cj-vqc4-6qf6), que arrastra huggingface-hub 2.8.0; las usan herramientas de desarrollo y el extra `[memory]`. También pyyaml 6.0.5. Sustituye a los PR #19, #21 y #22, que por separado no pasaban la auditoría.
+
 ### Security — dependencias (2026-12-10)
 
 - **`uv.lock` sin vulnerabilidades conocidas** (antes, 31 alertas de Dependabot y 32 avisos de `uv audit`). `msgpack` 1.2.2 → 1.2.4 (GHSA-j586-36cw-2gc2, alta: fuga de memoria en la extensión C cuando falla `strict_map_key`). Solo llega con `textual-dev`, así que afecta al entorno de desarrollo, no al paquete instalado desde PyPI. `filelock` 4.2.4 → 4.4.2 (30 avisos, 5 medios y 25 bajos). Llega por `huggingface-hub` y `torch`, solo con el extra `[memory]`. El resto del lock no cambia.
