@@ -182,6 +182,20 @@ def _workspace_from_config(data: dict) -> WorkspaceConfig:
     return WorkspaceConfig(mode=mode.strip().lower() or "permissive", trusted_paths=trusted)
 
 
+def _notes_url_from_config(data: dict) -> str:
+    """`notes.qmd_url` from config.yaml, or "" (search_notes is then not registered)."""
+    notes = data.get("notes") or {}
+    url = notes.get("qmd_url") if isinstance(notes, dict) else None
+    if url is None:
+        return ""
+    from bytia_kode.tools.notes import is_loopback_url  # lazy, like WORKSPACE_MODES below
+
+    if not isinstance(url, str) or not is_loopback_url(url.strip()):
+        logger.warning("config.yaml: 'notes.qmd_url' must be an http:// loopback address, ignoring it")
+        return ""
+    return url.strip()
+
+
 @dataclass
 class WorkspaceConfig:
     """Workspace jail policy (AST-26).
@@ -282,6 +296,8 @@ class AppConfig:
     workspace: WorkspaceConfig = field(
         default_factory=lambda: _workspace_from_config(_load_yaml_config())
     )
+    # Local QMD server for search_notes; empty = the tool does not exist.
+    notes_url: str = field(default_factory=lambda: _notes_url_from_config(_load_yaml_config()))
     escalation: EscalationConfig = field(default_factory=EscalationConfig)
 
     def __post_init__(self):

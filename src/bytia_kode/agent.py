@@ -335,6 +335,10 @@ class Agent:
         self.tools.register(SessionListTool(self._session_store))
         self.tools.register(SessionLoadTool(self._session_store))
         self.tools.register(SessionSearchTool(self._session_store))
+        if config.notes_url:
+            from bytia_kode.tools.notes import SearchNotesTool
+
+            self.tools.register(SearchNotesTool(config.notes_url))
 
         self._reset_tool_flag()
 

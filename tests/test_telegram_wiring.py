@@ -17,6 +17,7 @@ def bot(tmp_path):
     cfg.provider = MagicMock()
     # AST-26: el arranque del Agent lee la política de workspace del config
     cfg.workspace = WorkspaceConfig()
+    cfg.notes_url = ""
     # Real Paths: a MagicMock data_dir would make SessionStore materialize
     # junk dirs (see test_jeval_guardrail QA §8 note).
     cfg.data_dir = tmp_path / "data"

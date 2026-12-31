@@ -21,6 +21,7 @@ def agent(tmp_path, monkeypatch):
     cfg.provider = MagicMock()
     # AST-26: el arranque del Agent lee la política de workspace del config
     cfg.workspace = WorkspaceConfig()
+    cfg.notes_url = ""
     cfg.data_dir = tmp_path / "data"
     cfg.skills_dir = Path(tmp_path / "skills")
     with patch("bytia_kode.agent.load_system_prompt", return_value="You are BytIA."):
