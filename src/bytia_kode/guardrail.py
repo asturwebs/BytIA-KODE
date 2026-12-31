@@ -106,7 +106,7 @@ class JevalGate:
     def _log(self, rec: dict) -> None:
         try:
             STATE_DIR.mkdir(parents=True, exist_ok=True)
-            os.chmod(STATE_DIR, 0o700)
+            os.chmod(STATE_DIR, 0o700)  # nosemgrep: insecure-file-permissions
             log_path = STATE_DIR / "kode-guardrail.jsonl"
             if not log_path.exists():
                 log_path.touch(mode=0o600)
@@ -125,6 +125,8 @@ class JevalGate:
             API_URL, data=body, method="POST",
             headers={"Authorization": f"Bearer {self._key}", "Content-Type": "application/json"},
         )
+        # API_URL is a constant.
+        # nosemgrep: dynamic-urllib-use-detected
         with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
             return json.loads(resp.read().decode())
 

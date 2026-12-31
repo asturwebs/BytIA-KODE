@@ -1,0 +1,5 @@
+# Known and accepted, with an expiry date so it is reviewed again.
+[[IgnoredVulns]]
+id = "PYSEC-2026-2447"
+ignoreUntil = 2027-03-31
+reason = "diskcache only arrives with the optional `local` extra and has no fixed release; needs write access to the cache directory. See SECURITY.md."

@@ -888,6 +888,8 @@ def _pypi_status(name: str) -> int | None:
         headers={"User-Agent": "bytia-kode-readme-claims-gate"},
     )
     try:
+        # The host is the PYPI_JSON constant; only the package name varies.
+        # nosemgrep: dynamic-urllib-use-detected
         with urllib.request.urlopen(req, timeout=20) as resp:
             return resp.status
     except urllib.error.HTTPError as exc:

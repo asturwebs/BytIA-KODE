@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 0.8.x   | Yes       |
-| < 0.8   | No        |
+| 0.9.x   | Yes       |
+| < 0.9   | No        |
 
 BytIA KODE is in Alpha (`Development Status :: 3 - Alpha`). Security updates are applied to the latest release only.
 
@@ -44,5 +44,6 @@ See `docs/ARCHITECTURE.md` for full security architecture details.
 ## Known Security Considerations
 
 - `safe_mode` toggle is visual-only, does not harden the backend
+- The optional `local` extra pulls in `diskcache` 5.6.3 through `llama-cpp-python` (PYSEC-2026-2447, no fixed release yet). It is only exploitable by someone who can already write to the cache directory; the default install does not include it
 - Token estimation uses heuristic (`chars/3`), not a real tokenizer
 - Extra binaries can be added via `EXTRA_BINARIES` env var — users are responsible for their selections
