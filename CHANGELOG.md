@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added — `search_notes`: buscar en las notas propias con QMD (2026-12-31)
+
+- Herramienta de solo lectura que busca y lee en un servidor local de [QMD](https://github.com/tobi/qmd). **Apagada de serie**: solo existe si el operador pone `notes.qmd_url` en `~/.bytia-kode/config.yaml`, que el agente no puede escribir. Llega a notas de fuera del workspace, y por eso se pide a propósito.
+- Solo admite `http://` a la propia máquina, no sigue redirecciones, ignora los proxies del entorno y limita el tamaño de la respuesta.
+- Tests: `tests/test_search_notes.py`.
+
 ### Added — cadenas de failover configurables (2026-12-21)
 
 - **`PROVIDER_CHAIN` y `TELEGRAM_PROVIDER_CHAIN`** fijan el orden de failover, y el bot puede llevar uno distinto. Sin ellas, el orden no cambia. Los motores configurados fuera de la cadena siguen disponibles a mano (F3-F8, F11). Un slot desconocido o sin configurar se ignora con aviso.

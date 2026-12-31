@@ -65,7 +65,7 @@ La TUI pide lo mínimo: el `.env` con tu provider (ver [Instalación](#instalaci
 - **Orquestación multi-agente (`/escalate`, experimental)** — instancias frescas coordinadas por un ledger en disco, verificación real y entrega por `patch.diff` sobre un worktree desechable. Promoción congelada; ver [docs/ESCALATION.md](https://github.com/asturwebs/BytIA-KODE/blob/main/docs/ESCALATION.md).
 - **Sesiones persistentes** — todo se guarda en SQLite WAL (`~/.bytia-kode/sessions.db`), compartido entre TUI y Telegram: empieza un chat en una interfaz y résumelo en la otra. Auto-save O(1) por mensaje.
 - **Sistema de skills por capas** — procedimientos Markdown+YAML en `~/.bytia-kode/skills/` con prioridad bytia > user > vendor; las vendor se siembran y actualizan automáticamente con el paquete.
-- **Tools nativas con perímetro de seguridad** — 12 tools (bash, files, grep/glob/tree, web_fetch, sesiones) tras un modelo defense-in-depth: allowlist de binarios, jail de workspace configurable (confined/permissive/open, ver [Política de workspace](#política-de-workspace)), SSRF cerrada, redacción de secretos en logs.
+- **Tools nativas con perímetro de seguridad** — 13 tools (bash, files, grep/glob/tree, web_fetch, sesiones, notas) tras un modelo defense-in-depth: allowlist de binarios, jail de workspace configurable (confined/permissive/open, ver [Política de workspace](#política-de-workspace)), SSRF cerrada, redacción de secretos en logs.
 - **Identidad configurable en YAML** — `kernel.default.yaml` (identidad y valores) + `runtime.default.yaml` (adaptación al entorno), empaquetados como recursos; overrides de usuario en `~/.bytia-kode/prompts/`.
 - **Bot de Telegram** — mismo cerebro y mismas sesiones, aislamiento por usuario, fail-secure sin allowlist.
 - **Motor I/O asíncrono** — benchmark 4.90x frente a ejecución secuencial (medición histórica 2026-04, `docs/devlog/2026-04-02.md`; no hay benchmark reproducible en el repo).
@@ -124,6 +124,17 @@ workspace:
 - **`config.yaml` es del operador**: el agente no puede escribirlo (denylist T4, igual que `.env` o `mcp_servers.json`) — una sesión inyectada no puede silenciosamente pasar el jail a `open` para el siguiente arranque. Ese denylist sigue activo en los tres modos: `open` libera el workspace, nunca la superficie de configuración propia del agente.
 - Sin `config.yaml` (o malformado) el arranque es `permissive` — el comportamiento histórico, ahora explícito y documentado.
 
+### Buscar en tus notas
+
+Si tienes un servidor local de [QMD](https://github.com/tobi/qmd) (`qmd mcp --http --port 8181`), KODE puede buscar en las notas que indexa. Se activa en `~/.bytia-kode/config.yaml`; sin esa línea la herramienta no existe:
+
+```yaml
+notes:
+  qmd_url: http://localhost:8181/mcp
+```
+
+Esas notas suelen estar fuera del workspace, así que `search_notes` llega donde el jail de ficheros no deja: el modelo verá lo que encuentre, y si usas un motor en la nube, también viajará allí. Solo se admiten direcciones de la propia máquina.
+
 ### Sesiones persistentes
 
 Las sesiones se almacenan en `~/.bytia-kode/sessions.db` (SQLite WAL mode). Tanto la TUI como el bot de Telegram comparten la misma base de datos.
@@ -172,6 +183,7 @@ Capas superiores sobrescriben las inferiores con el mismo nombre. Skills vendor 
 | `grep` | Búsqueda regex en archivos | Python puro, sin bash |
 | `glob` | Pattern matching de archivos | Python puro, sin bash |
 | `tree` | Jerarquía de directorios | Python puro, sin bash |
+| `search_notes` | Buscar y leer notas propias con [QMD](https://github.com/tobi/qmd) | Apagada de serie, solo lectura, solo direcciones de esta máquina ([cómo activarla](#buscar-en-tus-notas)) |
 
 ### Seguridad
 

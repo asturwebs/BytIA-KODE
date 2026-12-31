@@ -264,6 +264,7 @@ class TestAgentIntegration:
         cfg = MagicMock()
         cfg.provider = MagicMock()
         cfg.workspace = WorkspaceConfig()  # AST-26
+        cfg.notes_url = ""
         # Real Path: a MagicMock data_dir makes SessionStore materialize
         # `MagicMock/...` dirs and a real SQLite db in the repo tree (QA §8).
         cfg.data_dir = tmp_path / "data"
