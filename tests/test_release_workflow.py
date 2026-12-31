@@ -7,6 +7,7 @@ con `id-token: write` y cero secretos en el repo.
 AST-23: tras publicar, `github-release` crea la GitHub Release del tag con
 las notas extraídas de CHANGELOG.md — fuente única de verdad.
 """
+import re
 from pathlib import Path
 
 import yaml
@@ -49,7 +50,7 @@ def test_publish_uses_oidc_without_secrets():
     publish = wf["jobs"]["publish"]
     assert publish["permissions"]["id-token"] == "write"
     steps = [s.get("uses") for s in publish["steps"]]
-    assert "pypa/gh-action-pypi-publish@release/v1" in steps
+    assert any(re.fullmatch(r"pypa/gh-action-pypi-publish@[0-9a-f]{40}", s or "") for s in steps)
     for step in publish["steps"]:
         with_block = step.get("with") or {}
         assert not {"password", "api-token"} & set(with_block), (
@@ -118,3 +119,12 @@ def test_notes_extraction_fails_without_changelog_entry():
     )
     run = extractor["run"]
     assert "sys.exit" in run and "GITHUB_REF_NAME" in run
+
+
+def test_actions_pinned_by_sha():
+    """Un tag se puede mover a otro código; un SHA no."""
+    workflows = sorted(WORKFLOW.parent.glob("*.yml"))
+    assert workflows
+    for path in workflows:
+        for ref in re.findall(r"^\s*(?:-\s+)?uses:\s*(\S+)", path.read_text(encoding="utf-8"), re.M):
+            assert ref.startswith("./") or re.search(r"@[0-9a-f]{40}$", ref), f"{path.name}: {ref}"
