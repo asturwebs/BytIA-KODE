@@ -15,8 +15,8 @@ jobs:
     # las miraba: ahora un aviso con arreglo pone la CI en rojo.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           # `uv audit` es experimental en uv: versión fija para que la CI no
           # cambie sola. Subirla a mano y comprobar que el job sigue en verde.
@@ -35,13 +35,13 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # AST-35: el gate de citas SHA resuelve con git cat-file; con el
           # shallow por defecto (depth 1) un commit citado que sí existe
           # reportaría "no resuelve" — un rojo engañoso. Historia completa.
           fetch-depth: 0
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
       - name: Install dependencies

@@ -11,6 +11,10 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
+    # Una semana de margen: las versiones manipuladas suelen descubrirse en días.
+    # Los arreglos de seguridad no esperan.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       python-minor-patch:
@@ -38,6 +42,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Una semana de margen: las versiones manipuladas suelen descubrirse en días.
+    # Los arreglos de seguridad no esperan.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     labels:
       - "dependencies"
