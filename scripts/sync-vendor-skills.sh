@@ -2,7 +2,7 @@
 # =============================================================================
 # BytIA-KODE Vendor Skills Sync
 # =============================================================================
-# Copia skills desde ~/bytia/skills/ a src/bytia_kode/vendor/skills/
+# Copia skills desde ~/bytia/bytia-skills/ (o BYTIA_SKILLS_DIR) a src/bytia_kode/vendor/skills/
 # Transforma automáticamente de format agentskills.io (metadata:) a flat format.
 #
 # Usage:
@@ -17,8 +17,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
-BYTIA_SKILLS="$HOME/bytia/skills"
-VENDOR_SKILLS="$REPO_ROOT/src/bytia_kode/vendor/skills"
+BYTIA_SKILLS="${BYTIA_SKILLS_DIR:-$HOME/bytia/bytia-skills}"
+VENDOR_SKILLS="${VENDOR_SKILLS_DIR:-$REPO_ROOT/src/bytia_kode/vendor/skills}"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -35,6 +35,15 @@ SYNCABLE_SKILLS=(
 log_info() { printf "${BLUE}[INFO]${NC} %s\n" "$1"; }
 log_success() { printf "${GREEN}[SUCCESS]${NC} %s\n" "$1"; }
 log_error() { printf "${RED}[ERROR]${NC} %s\n" "$1"; }
+
+# El catálogo guarda unas skills en la raíz y otras dentro de su área (bytia-core/…).
+find_skill() {
+    local dir
+    for dir in "$BYTIA_SKILLS/$1" "$BYTIA_SKILLS/bytia-core/$1"; do
+        if [ -f "$dir/SKILL.md" ]; then echo "$dir"; return 0; fi
+    done
+    return 1
+}
 
 transform_skill() {
     local source="$1"
@@ -124,34 +133,31 @@ PYEOF
 
 sync_skill() {
     local skill_name="$1"
-    local source="$BYTIA_SKILLS/$skill_name"
+    local source
     local dest="$VENDOR_SKILLS/$skill_name"
-    
-    if [ ! -d "$source" ]; then
-        log_error "Skill '$skill_name' no encontrado en ~/bytia/skills/"
+
+    if ! source=$(find_skill "$skill_name"); then
+        log_error "Skill '$skill_name' no encontrada en $BYTIA_SKILLS"
         return 1
     fi
-    
-    if [ ! -f "$source/SKILL.md" ]; then
-        log_error "Skill '$skill_name' no tiene SKILL.md"
-        return 1
-    fi
-    
+
     log_info "Sincronizando $skill_name..."
     
     if [ -d "$dest" ]; then
-        local backup="${dest}.backup.$(date +%s)"
+        # Fuera del paquete: dentro de vendor/ la copia acabaría publicada.
+        local backup
+        backup="$(mktemp -d)/$skill_name"
         mv "$dest" "$backup"
         log_info "Backup: $backup"
     fi
     
     mkdir -p "$(dirname "$dest")"
     
-    if head -20 "$source/SKILL.md" | grep -q "^metadata:"; then
+    if grep -q "^metadata:" <(head -20 "$source/SKILL.md"); then
         log_info "Transformando format agentskills.io -> flat"
         transform_skill "$source" "$dest"
     else
-        cp -r "$source" "$dest"
+        cp -R "$source" "$dest"
     fi
     
     log_success "$skill_name sincronizado"
@@ -163,8 +169,7 @@ list_skills() {
     echo ""
     
     for skill in "${SYNCABLE_SKILLS[@]}"; do
-        local source="$BYTIA_SKILLS/$skill"
-        if [ -d "$source" ] && [ -f "$source/SKILL.md" ]; then
+        if find_skill "$skill" > /dev/null; then
             echo -e "  ${GREEN}*${NC} $skill"
         else
             echo -e "  ${RED}x${NC} $skill (no encontrado)"
@@ -194,7 +199,7 @@ sync_all() {
 
 main() {
     if [ ! -d "$BYTIA_SKILLS" ]; then
-        log_error "~/bytia/skills/ no existe"
+        log_error "$BYTIA_SKILLS no existe"
         exit 1
     fi
     

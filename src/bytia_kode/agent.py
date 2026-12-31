@@ -8,7 +8,7 @@ import json
 import logging
 import re
 import threading
-from importlib import resources
+from importlib import resources  # nosemgrep: python37-compatibility-importlib2
 from pathlib import Path
 from textwrap import dedent
 from typing import Any, AsyncIterator
@@ -941,7 +941,7 @@ class Agent:
         if tool_name not in ("bash", "file_write", "file_edit"):
             return None
         raw = arguments.get("command", "") or arguments.get("path", "")
-        return hashlib.md5(raw.encode()).hexdigest()[:12]
+        return hashlib.sha256(raw.encode()).hexdigest()[:12]
 
     def _is_tool_pattern_blocked(self, error_key: str) -> bool:
         for tool_errors in self._tool_error_memory.values():

@@ -340,6 +340,8 @@ class SessionStore:
         set_clause = ", ".join(f"{k} = ?" for k in updates)
         values = list(updates.values()) + [session_id]
         with self._connect() as conn:
+            # Column names come from `allowed`; values are always bound parameters.
+            # nosemgrep: sqlalchemy-execute-raw-query
             conn.execute(
                 f"UPDATE sessions SET {set_clause} WHERE session_id = ?",
                 values,
